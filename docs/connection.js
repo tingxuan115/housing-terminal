@@ -3,6 +3,8 @@ const to64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll
 const from64=s=>Uint8Array.from(atob(s.replaceAll('_','/').replaceAll('-','+')),c=>c.charCodeAt(0));
 let key, endpoint='', id='';
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost';
+// The original site and the direct mobile entry point share one local session.
+const storagePath=location.pathname.replace(/\/(?:query|index)\.html$/, '/');
 function storage(action,value){
   return new Promise((resolve,reject)=>{
     const req=indexedDB.open('housing-authorizations',1);
@@ -10,7 +12,7 @@ function storage(action,value){
     req.onerror=()=>reject(Error('浏览器未开放本地存储'));
     req.onsuccess=()=>{
       const db=req.result,tx=db.transaction('keys','readwrite'),s=tx.objectStore('keys');
-      const q=action==='save'?s.put(value,location.pathname):action==='clear'?s.delete(location.pathname):s.get(location.pathname);
+      const q=action==='save'?s.put(value,storagePath):action==='clear'?s.delete(storagePath):s.get(storagePath);
       tx.oncomplete=()=>{db.close();resolve(q.result)};
       tx.onabort=()=>{db.close();reject(Error('保存授权失败'))};
     };
@@ -35,7 +37,7 @@ export async function pair(code){
 export async function disconnect(){key=null;id='';await storage('clear')}
 export async function init(){
   const code=new URLSearchParams(location.hash.slice(1)).get('access');
-  if(code)history.replaceState(null,'',location.pathname);
+  if(code)history.replaceState(null,'',location.pathname+location.search);
   const existing=await storage('get').catch(()=>null);
   if(existing){id=existing.id;key=existing.key}
   if(code)await pair(code.trim());
@@ -46,7 +48,7 @@ async function route(){
   const r=await fetch('./route.json?v='+Date.now(),{cache:'no-store',referrerPolicy:'no-referrer'});
   if(!r.ok)throw Error('连接信息暂不可用');
   const config=await r.json();
-  if(!config.endpoint)throw Error('电脑服务尚未上线');
+  if(!config.endpoint)throw Error('查询服务尚未接入公网');
   const url=new URL(config.endpoint);
   if(url.protocol!=='https:'||url.username||url.password)throw Error('连接地址无效');
   return url.origin;

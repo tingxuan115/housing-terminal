@@ -10,6 +10,7 @@ const action=(act,label,style='primary')=>`<button class="${style}" type="button
 const items=arr=>'<dl>'+arr.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')+'</dl>';
 const dialog=by('sheet'),content=by('content');
 const demo=sample(),homes=[];
+const directEntry='https://tingxuan115.github.io/housing-terminal/query.html#access=';
 let home=demo,scope=0,mode='deals',expanded=false,rows=[],online=false,toastTimer,draft={},pollTimer,selected=null;
 function notice(s){clearTimeout(toastTimer);txt('status',s);by('status').hidden=false;toastTimer=setTimeout(()=>by('status').hidden=true,4300)}
 function open(title,body,tag=''){
@@ -201,11 +202,11 @@ document.addEventListener('click',async e=>{
       case 'disconnect':await disconnect();abandon();break;
       case 'ownerLink':{
         const {code}=await rpc('ownerLink');
-        await copyAccess(btn,'https://tingxuan115.github.io/housing-terminal/#access='+code,'个人链接');break;
+        await copyAccess(btn,directEntry+code,'个人链接');break;
       }
       case 'share':{
         const {code}=await rpc('newGuest');
-        await copyAccess(btn,'https://tingxuan115.github.io/housing-terminal/#access='+code,'分享链接');break;
+        await copyAccess(btn,directEntry+code,'分享链接');break;
       }
       case 'revoke':open('停用分享链接','<p class="intro">所有使用这条链接的设备将停止访问，共享查询记录将清除。</p>'+action('revokeNow','确认停用')+action('close','取消','plain'));break;
       case 'revokeNow':await rpc('revoke');selected=null;close();notice('已停用分享授权');break;
@@ -213,9 +214,14 @@ document.addEventListener('click',async e=>{
   }catch(e){errors(e)}finally{btn.disabled=false}
 });
 for(const id of ['range','period'])by(id).onchange=()=>{expanded=false;draw()};
+// Opening another link while already on this page is a fragment navigation.
+window.addEventListener('hashchange',()=>{
+  if(new URLSearchParams(location.hash.slice(1)).has('access'))location.reload();
+});
 draw();
+if(location.pathname.endsWith('/query.html')||location.hash.startsWith('#access='))query();
 init().then(()=>authorized()&&sync()).catch(e=>{
   draw();
-  if(authorized()&&!e.message.includes('链接已失效'))query();
+  if(authorized()&&!dialog.open&&!e.message.includes('链接已失效'))query();
   errors(e);
 });
