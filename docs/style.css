@@ -189,7 +189,7 @@ h2 {font-size:19px}
 #content,#message {margin-inline:var(--inset)}
 #content {padding-top:8px}
 dialog[data-page=query] .modal-header {
-  background:var(--plan) right 8px center/216px auto no-repeat,var(--sky);
+  background:linear-gradient(90deg,transparent 35%,#1055d245 68%),var(--plan) right 92px center/194px auto no-repeat,var(--sky);
   min-height:78px;color:white;border:none}
 dialog[data-page=query] .modal-header button {color:white}
 dialog[data-page=query] .modal-header .icon {background:#ffffff25;border:1px solid #ffffff33}
@@ -425,4 +425,42 @@ progress:indeterminate {display:none}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {transition:none!important;animation:none!important}
+}
+
+/* Nested sheets, read-only examples and adjacent listings */
+.modal-header h2 {flex:1;min-width:0}
+.modal-header [data-action=back] {margin:0 4px 0 -12px;color:var(--ink)}
+.modal-header [data-action=back] .icon {background:none;transform:rotate(180deg);width:31px;height:31px}
+.modal-header [data-action=example] {width:auto;font-size:13px;font-weight:550;white-space:nowrap;margin:0 9px 0 4px;position:relative;isolation:isolate;padding:0 12px}
+.modal-header [data-action=example]::before {content:"";inset:6px 0;border:1px solid #ffffff70;background:#1148b6e6;position:absolute;z-index:-1;border-radius:9px}
+dialog[data-page=example] .modal-header {
+  background:var(--plan) right 8px center/216px auto no-repeat,var(--sky);min-height:78px;color:#fff;border:0}
+dialog[data-page=example] .modal-header button {color:white}
+dialog[data-page=example] .modal-header [data-action=close] .icon {background:#ffffff25;border:1px solid #ffffff33}
+dialog[data-page=example] h2 {font-size:23px;letter-spacing:.03em}
+dialog[data-page=query] .modal-header [data-action=back] .icon {background:none;border:none}
+#example .kinds button {display:flex;align-items:center;justify-content:center;gap:8px;border-radius:11px;border:1px solid var(--line);font-weight:550;min-height:45px}
+#example .kinds button[aria-pressed=true] {color:var(--blue);border-color:var(--blue);background:var(--wash)}
+#example input[readonly] {padding:0;border:0;margin:0}
+#example .control {border-color:transparent}
+#example .full input {font-size:clamp(13px,3.72vw,15px)}
+#example .plain {margin:6px auto -6px;color:var(--muted)}
+.example-note {display:flex;align-items:center;gap:12px;margin:20px 0;padding:13px 15px;border-radius:12px;color:var(--body);background:var(--wash)}
+.example-note .icon {width:23px;height:23px;color:var(--blue)}
+.example-note strong {font-size:14px}
+.example-note small {display:block;margin-top:3px}
+.pager {display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;color:var(--muted);font-size:14px}
+.pager button {display:flex;justify-content:center;align-items:center;gap:4px;color:var(--blue);background:var(--wash);font-weight:600;border-radius:12px;min-height:47px}
+.pager button:disabled {color:var(--muted);background:var(--field);opacity:.75}
+.pager button:first-child .icon {transform:rotate(180deg)}
+.pager .icon {width:16px;height:16px}
+dialog[data-page=detail] dl {margin-bottom:14px}
+dialog[data-page=detail] dl div {padding-block:10px}
+@media (max-height:510px) {
+  dialog[data-page=example] .modal-header {min-height:53px}
+  dialog[data-page=example] h2 {font-size:19px}
+}
+@media (max-width:360px) {
+  dialog[data-page=query] h2,dialog[data-page=example] h2 {font-size:19px}
+  .modal-header [data-action=example] {margin-right:2px;padding-inline:8px}
 }
