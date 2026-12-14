@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#125edf">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'self' https:; worker-src 'self'; img-src 'self' data:">
+  <title>住宅价格查询</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon.svg">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="bar">
+        <h1>住宅价格查询</h1>
+        <div class="tools"><button data-action="history">查询记录</button><button data-action="settings" id="connect">连接服务</button></div>
+      </div>
+      <button class="search" data-action="search" aria-label="查找或新增房源">
+        <span id="city"></span><strong id="name"></strong><span id="area"></span>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="metadata"><span id="location"></span><span id="source"></span></div>
+    <section class="panel market" aria-label="价格对比">
+      <div class="row options">
+        <label class="select"><select id="range" aria-label="面积范围"><option value="near">相似面积 ±20%</option><option value="all">全部面积</option></select></label>
+        <label class="select"><select id="period" aria-label="成交时间"><option value="3">近3个月</option><option value="6">近6个月</option><option value="12">近12个月</option></select></label>
+      </div>
+      <div class="cols head"><span>单价中位数</span><span id="sold"></span><span id="listed"></span></div>
+      <div id="grid"></div>
+      <div class="footnote" id="spread" aria-live="polite"></div>
+    </section>
+    <section class="panel transactions" aria-label="价格明细">
+      <div class="row">
+        <div class="tabs"><button data-action="deals"></button><button data-action="asks"></button></div>
+        <button class="expand" data-action="more">全部</button>
+      </div>
+      <div id="rows"></div>
+    </section>
+    <section class="panel services" aria-label="房屋分析">
+      <button data-action="valuation" class="service"><span>壳e估</span><small id="level"></small><b id="value"></b></button>
+      <button data-action="report" class="service"><span>房屋价值分析报告</span><b id="report"></b></button>
+    </section>
+    <div class="row bottom"><button data-action="new" class="primary">查询房源</button><button data-action="cases" class="secondary">补查成交案例</button></div>
+    <div id="attribution"></div>
+  </main>
+  <dialog id="sheet" aria-labelledby="heading">
+    <div class="row modal-header"><h2 id="heading"></h2><button data-action="close" aria-label="关闭">×</button></div>
+    <div id="content"></div>
+    <div role="alert" id="message"></div>
+  </dialog>
+  <output id="status" role="status" hidden></output>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

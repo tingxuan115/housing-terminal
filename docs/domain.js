@@ -1,0 +1,116 @@
+export const levels={house:'房屋级',resblock:'楼盘级',bizcircle:'商圈级',district:'城区级',city:'城市级'};
+export function validateBatch(homes){
+  if(!homes.length||homes.length>1000)throw Error('每批可选 1 至 1000 套房源');
+  if(new Set(homes.map(x=>x.city)).size!==1)throw Error('不同城市请分批导出');
+  const seen=new Set();
+  for(const h of homes){
+    if(!['法拍房报告评估','二手房报告评估'].includes(h.kind))throw Error('请选择报告类型');
+    if(!/^.{1,20}市$/u.test(h.city)||/\s/.test(h.city))throw Error('请输入标准城市名，如福州市');
+    if(!/^\d+(\.\d{1,2})?$/.test(h.area)||!(+h.area>0&&+h.area<1e8))throw Error('建筑面积应为正数，最多两位小数');
+    if(!h.address || h.address===h.city || !h.address.startsWith(h.city))throw Error('请核对城市和详细地址');
+    if(Object.values(h).some(v=>typeof v==='string'&&/[\x00-\x1F\u200B-\u200D\uFEFF]/.test(v)))throw Error('请去掉隐藏字符');
+    for(const k of ['rooms','halls','toilets','floor','totalFloor']){
+      if(h[k]!==''&&h[k]!=null&&!/^\d{1,3}$/.test(h[k]))throw Error('层数和户型请填写整数');
+    }
+    if(h.totalFloor&&+h.floor>+h.totalFloor)throw Error('所在楼层超过总楼层');
+    const key=[h.address,h.building,h.unit,h.floor,h.room].join('|').replace(/\s/g,'');
+    if(seen.has(key))throw Error('存在重复房源，请核对楼栋、单元和房号');
+    seen.add(key);
+  }
+}
+export function normalizeHome(raw){
+  const h=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,String(v).normalize('NFKC').trim()]));
+  if(!h.city)throw Error('请填写城市');
+  if(!h.city.endsWith('市'))h.city+='市';
+  const city=h.address.match(/^([\u4e00-\u9fff]{2,8}?市)/)?.[1];
+  if(city&&city!==h.city&&!h.address.startsWith(h.city))throw Error('请核对城市和地址');
+  if(!h.address.startsWith(h.city))h.address=h.city+h.address;
+  validateBatch([h]); h.area=Number(h.area);
+  return h;
+}
+// Data contracts only. The public client never holds a token or calls a billing endpoint.
+export function requestPlan(h,identifier){
+  validateBatch([h]);
+  if(!identifier)throw Error('缺少业务编号');
+  const base={standCity:h.city,standDetailedAddress:h.address,standPriceAssessBuildArea:+h.area};
+  const optional={standBuilding:h.building,standUnit:h.unit,standOnFloor:h.floor,standTotalFloor:h.totalFloor,standHouse:h.room,standRoomCnt:h.rooms,standParlorCnt:h.halls,standToiletCnt:h.toilets};
+  const attrs=Object.fromEntries(Object.entries(optional).filter(([,x])=>x!==''&&x!=null));
+  const report={...base,...attrs,identifier,assessType:h.kind==='法拍房报告评估'?'FORECLOSED_REPORT_ASSESS':'SECOND_HAND_REPORT_ASSESS'};
+  return {
+    valuation:{...base,...attrs,assessType:'AUTO_TO_ARTIFICIAL_ASSESS',identifier:identifier+'-E'},
+    report:{prejudge:report,apply:report,progress:{identifier},get:{identifier}},
+    optionalCases:{...base,timePeriod:'LAST_THREE_MONTH'}
+  };
+}
+export function parseValuation(input){
+  if(input?.code!=null&&String(input.code)!=='0')throw Error(String(input.code)==='-2001'?'壳e估额度不足':'壳e估未返回成功结果');
+  const v=input?.data??input;
+  const price=Number(v?.priceForHouse),unit=Number(v?.avgPrice);
+  if(!(price>0&&unit>0&&Number.isFinite(price+unit)))throw Error('未找到有效的估价总价和单价');
+  const level=Object.hasOwn(levels,v.avgPriceDim)?levels[v.avgPriceDim]:'层级未提供';
+  return {price:price/10000,unit,level};
+}
+const numeric=String.raw`([\d.]+)`;
+const field=(s,key,u)=>Number(s.match(new RegExp(key+numeric+u))?.[1])||null;
+const clean=s=>s.normalize('NFKC').replace(/\s+/g,'').replace(/[,，](?=\d{3}(?:[^\d]|$))/g,'').replaceAll('⻄','西').replaceAll('⻔','门').replaceAll('⻉','贝');
+export function parseReport(pageTexts){
+  const pages=pageTexts.map(clean);
+  const data=pages.find(t=>t.includes('房屋总价值')&&t.includes('报告日期'))||'';
+  const base=pages.find(t=>t.includes('楼盘名称')&&t.includes('所属城区'))||'';
+  const name=base.match(/楼盘名称(.{1,80}?)所属城区/)?.[1]||data.match(/价值分析(.{1,80}?)建筑面积/)?.[1];
+  const date=data.match(/报告日期(\d{4}-\d\d-\d\d)/)?.[1];
+  const area=field(data,'建筑面积','m2');
+  if(!name||!area||!date||!Number.isFinite(Date.parse(date)))throw Error('无法读取楼盘、日期或面积，请使用贝壳原版 PDF');
+  const info={name,date,area,price:field(data,'房屋总价值','万'),unit:field(data,'单位面积价值','元/m2'),
+    district:base.match(/所属城区(.{1,30}?)所属商圈/)?.[1]||'',zone:base.match(/所属商圈(.{1,40}?)楼栋总数/)?.[1]||'',
+    address:base.match(/地理位置(.{1,120}?)楼盘名称/)?.[1]||'',deals:[],asks:[],issues:[]};
+  pages.forEach((text,i)=>{
+    for(const deal of [true,false]){
+      const section=deal?'小区一年内成交情况':'小区在售房源';
+      if(!text.includes(section))continue;
+      const body=text.split(section)[1].split('分析对象所在小区供需情况')[0];
+      const starts=[...body.matchAll(deal?/(\d{4}-\d\d-\d\d)成交(?=成交价)/g:/在售时长:?(\d+)天(?=挂牌总价)/g)];
+      if(!starts.length)info.issues.push('第 '+(i+1)+' 页请核对原文');
+      starts.forEach((start,j)=>{
+        const block=body.slice(start.index,starts[j+1]?.index);
+        const price=field(block,deal?'成交价':'挂牌总价','万'),unit=field(block,deal?'成交单价':'挂牌单价','元/m2');
+        const size=field(block,'建筑面积','m2');
+        if(!(price&&unit&&size)||Math.abs(price*10000-size*unit)>Math.max(10000,price*100)){
+          info.issues.push(`第 ${i+1} 页第 ${j+1} 套待核对`);return;
+        }
+        const row={price,unit,area:size,name,page:i+1,asof:date};
+        if(deal)info.deals.push({...row,date:start[1],original:field(block,'挂牌价','万'),days:field(block,'成交周期','天')});
+        else info.asks.push({...row,days:+start[1]});
+      });
+    }
+  });
+  return info;
+}
+export function median(rows){
+  const ns=rows.map(r=>r.unit).sort((a,b)=>a-b),n=ns.length;
+  return n?Math.round((ns[Math.floor((n-1)/2)]+ns[Math.floor(n/2)])/2):null;
+}
+export function comparables(home,homes,months,similar){
+  const date=new Date(home.date+'T00:00:00Z'),day=date.getUTCDate();
+  date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()-months);
+  const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();
+  date.setUTCDate(Math.min(day,last));
+  const cutoff=date.toISOString().slice(0,10);
+  const areaMatch=r=>!similar||Math.abs(r.area-home.area)<=home.area*0.2+1e-8;
+  function select(pool){
+    const deals=pool.flatMap(h=>h.deals).filter(r=>areaMatch(r)&&r.date>=cutoff&&r.date<=home.date).sort((a,b)=>b.date.localeCompare(a.date));
+    const asks=pool.flatMap(h=>h.asks).filter(areaMatch).sort((a,b)=>a.days-b.days);
+    return {deals,asks};
+  }
+  const pool=[home];
+  if(home.example)pool.push(...home.nearby);
+  // One snapshot per community. Avoid mixing different cities, report dates or example data.
+  else if(home.report&&home.city&&home.district&&home.zone){
+    const seen=new Set([home.name]);
+    for(const h of homes){
+      if(!h.report||h.example||h.city!==home.city||h.district!==home.district||h.zone!==home.zone||h.date!==home.date||seen.has(h.name))continue;
+      seen.add(h.name);pool.push(h);
+    }
+  }
+  return [select([home]),select(pool.length>1?pool:[])];
+}

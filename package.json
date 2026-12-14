@@ -1,0 +1,17 @@
+{
+  "name": "housing-terminal",
+  "version": "1.0.0",
+  "description": "住宅价格查询 · 浏览器本地处理",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.mjs",
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "pdfjs-dist": "5.7.284"
+  }
+}
