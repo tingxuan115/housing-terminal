@@ -19,15 +19,18 @@ function storage(action,value){
 export const authorized=()=>!!key;
 export const isOwner=()=>id==='owner';
 export async function pair(code){
-  if(!/^(owner|guest)\.[\w-]{43}$/.test(code))throw Error('请输入电脑端生成的访问码');
+  if(!/^(owner|guest)\.[\w-]{43}$/.test(code))throw Error('链接不完整');
   const [user,part]=code.split('.');
   const k=await crypto.subtle.importKey('raw',from64(part),'HKDF',false,['deriveKey']);
   const previous={key,id};
   id=user;key=k;
-  try{
-    await rpc('status');
-    await storage('save',{id,key});
-  }catch(e){id=previous.id;key=previous.key;throw e}
+  try{await rpc('status')}
+  catch(e){
+    if(e.message.includes('链接已失效')){id=previous.id;key=previous.key}
+    else await storage('save',{id,key}).catch(()=>{});
+    throw e;
+  }
+  await storage('save',{id,key}).catch(()=>{});
 }
 export async function disconnect(){key=null;id='';await storage('clear')}
 export async function init(){
@@ -50,7 +53,7 @@ async function route(){
 }
 // Each request has a fresh AES key. The separate response IV cannot decrypt as a request.
 export async function rpc(action,params={}){
-  if(!key)throw Error('请先授权访问');
+  if(!key)throw Error('请从专属链接或分享链接打开');
   const stamp=Date.now(),nonce=crypto.getRandomValues(new Uint8Array(24));
   const info=enc.encode('housing/v1/'+id+'/'+stamp);
   const cipher=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:nonce,info},key,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -64,7 +67,7 @@ export async function rpc(action,params={}){
     if(!reply.ok)throw Error();
   }catch{
     endpoint='';
-    if(reply?.status===403)throw Error('授权无效或已撤销，请核对访问码和设备时间');
+    if(reply?.status===403)throw Error('链接已失效');
     throw Error('电脑服务未连接，请稍后查看查询记录');
   }finally{clearTimeout(timer)}
   iv[11]=1;

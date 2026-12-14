@@ -52,7 +52,7 @@ export function parseValuation(input){
 }
 const numeric=String.raw`([\d.]+)`;
 const field=(s,key,u)=>Number(s.match(new RegExp(key+numeric+u))?.[1])||null;
-const clean=s=>s.normalize('NFKC').replace(/\s+/g,'').replace(/[,，](?=\d{3}(?:[^\d]|$))/g,'').replaceAll('⻄','西').replaceAll('⻔','门').replaceAll('⻉','贝');
+const clean=s=>s.normalize('NFKC').replace(/\s+/g,'').replace(/[,，](?=\d{3}(?:[^\d]|$))/g,'').replaceAll('⻄','西').replaceAll('⻔','门').replaceAll('⻉','贝').replaceAll('⻓','长');
 export function parseReport(pageTexts){
   const pages=pageTexts.map(clean);
   const data=pages.find(t=>t.includes('房屋总价值')&&t.includes('报告日期'))||'';

@@ -18,6 +18,13 @@ function open(title,body,tag=''){
 }
 function close(){dialog.close()}
 function errors(e){if(dialog.open)txt('message',e.message);else notice(e.message)}
+async function copyAccess(btn,value,label){
+  try{await navigator.clipboard.writeText(value);btn.textContent='已复制'+label}
+  catch{
+    open(label,'<p class="intro">长按复制</p><input aria-label="授权" type="text" readonly>'+action('close','关闭','secondary'));
+    const field=content.querySelector('input');field.value=value;field.select();
+  }
+}
 function view(h){
   home=h;mode='deals';expanded=false;scope=0;by('period').value='3';by('range').value='near';close();draw();
 }
@@ -31,7 +38,7 @@ function draw(){
   txt('city',h.city.replace(/市$/,''));txt('name',h.name);txt('area',h.area+' ㎡');
   txt('location',[h.district,h.zone].filter(Boolean).join(' · ')||h.city);
   txt('source',(h.example?'示例数据':(h.report?'贝壳报告':'查询日期'))+' · '+h.date);
-  txt('connect',online?(isOwner()?'访问管理':'已授权'):(authorized()?'重新连接':'授权访问'));
+  by('connect').hidden=!(online&&isOwner());
   txt('sold','近'+months+'个月成交');txt('listed',h.example?'当前挂牌':'报告日挂牌');
   const pools=comparables(h,homes,months,by('range').value==='near');
   const grid=pools.map((p,i)=>{
@@ -80,10 +87,7 @@ function query(){
   <button class="primary" type="submit">查价并生成报告</button></form>`,'query');
 }
 function settings(){
-  if(online){
-    open('访问管理',items([['电脑服务','已连接'],['当前权限',isOwner()?'所有者':'授权用户']])+
-      (isOwner()?action('share','查看分享链接')+action('revoke','停用分享码','plain danger'):'')+action('disconnect','退出本机授权','plain'));
-  }else open('授权访问',`<form id="pair" autocomplete="off"><div class="inputs"><label class="full">访问码<input type="password" name="code" required placeholder="输入分享人提供的访问码" autocomplete="off" maxlength="64"></label></div><button class="primary">连接</button></form>`+(authorized()?action('reconnect','使用本机授权重连','secondary')+action('disconnect','退出本机授权','plain'):'')+action('demo','查看福州示例','plain'));
+  if(online&&isOwner())open('分享',action('share','复制分享链接')+action('ownerLink','复制我的专属链接','secondary')+action('revoke','停用分享链接','plain danger'));
 }
 function history(){
   open('查询记录',homes.map((h,i)=>`<button class="line" data-action="select" data-id="${i}"><span>${esc(h.name)} · ${money(h.area)} ㎡<small>${esc(h.city)}　${h.date}</small></span><small>${esc(h.report?'已生成':h.reportState)}</small></button>`).join('')+
@@ -155,10 +159,9 @@ document.addEventListener('submit',async e=>{
   const formValues=Object.fromEntries(new FormData(form));
   b.disabled=true;
   try{
-    if(form.id==='pair'){await pair(formValues.code.trim());abandon();await sync();return}
     draft=formValues;
     const h=normalizeHome(draft);
-    if(!authorized()){settings();return}
+    if(!authorized()){txt('message','请从专属链接或分享链接打开查询');return}
     const job=await rpc('query',{home:h});
     const row=updateRecord(job);
     online=true;view(row);draft={city:h.city};
@@ -196,14 +199,15 @@ document.addEventListener('click',async e=>{
       case 'settings':settings();break;
       case 'reconnect':await rpc('status');close();await sync();break;
       case 'disconnect':await disconnect();abandon();break;
-      case 'share':case 'newGuest':{
-        const {code}=await rpc(act);
-        if(!code){open('分享授权','<p class="intro">暂未启用分享。</p>'+action('newGuest','生成分享码'));break}
-        selected=code;
-        open('分享授权','<p class="intro">持链接或访问码的人可使用成交案例、壳e估和报告额度。共享用户可见共享账号的查询记录。</p>'+action('copyLink','复制分享链接')+action('copyCode','复制访问码','secondary')+action('revoke','停用分享码','plain danger'));break;
+      case 'ownerLink':{
+        const {code}=await rpc('ownerLink');
+        await copyAccess(btn,'https://tingxuan115.github.io/housing-terminal/#access='+code,'个人链接');break;
       }
-      case 'copyLink':case 'copyCode':await navigator.clipboard.writeText((act==='copyLink'?'https://tingxuan115.github.io/housing-terminal/#access=':'')+selected);btn.textContent='已复制';break;
-      case 'revoke':open('停用分享码','<p class="intro">当前分享链接、访问码及其已授权的设备将同时失效。</p>'+action('revokeNow','确认停用')+action('close','取消','plain'));break;
+      case 'share':{
+        const {code}=await rpc('newGuest');
+        await copyAccess(btn,'https://tingxuan115.github.io/housing-terminal/#access='+code,'分享链接');break;
+      }
+      case 'revoke':open('停用分享链接','<p class="intro">使用这条分享链接的设备将停止访问。</p>'+action('revokeNow','确认停用')+action('close','取消','plain'));break;
       case 'revokeNow':await rpc('revoke');selected=null;close();notice('已停用分享授权');break;
     }
   }catch(e){errors(e)}finally{btn.disabled=false}
