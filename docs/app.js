@@ -3,7 +3,8 @@ import {init,rpc,disconnect,isOwner,authorized,readPdf,saveSummary,restoreSummar
 import {unpackCases} from './cases.js';
 import {sample} from './sample.js';
 import {reportExample,valuationExample} from '../src/examples.js';
-import {money,distribution,ordered,spread} from '../src/market.js';
+import {money,distribution,ordered,spread,dealDifference} from '../src/market.js';
+import {enableSheets,enablePlot} from '../src/gestures.js';
 const $=s=>document.querySelector(s), by=id=>document.getElementById(id);
 const txt=(id,s)=>by(id).textContent=s;
 const icon=name=>`<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -17,6 +18,9 @@ const dialog=by('sheet'),content=by('content');
 const demo=sample(),homes=[];
 const directEntry='https://tingxuan115.github.io/housing-terminal/query.html#access=';
 let home=demo,scope=0,mode='deals',expanded=false,rows=[],online=false,toastTimer,draft={},pollTimer,selected=null;
+// Keep each property's view in memory only; never cache inputs or attach them to a URL.
+const views=new WeakMap();
+let picks={},historyLoading=false,viewVersion=0;
 function notice(s){clearTimeout(toastTimer);txt('status',s);by('status').hidden=false;toastTimer=setTimeout(()=>by('status').hidden=true,4300)}
 const trail=[];
 function setHeading(title,tag){
@@ -53,11 +57,22 @@ function back(){
   content.replaceChildren(frame.body);txt('message',frame.message);
   if(frame.tag==='report')showReport();
   if(frame.tag==='valuation')showValuation();
+  if(frame.tag==='records')renderRecords();
   const target=frame.focus;
   (target?.isConnected&&dialog.contains(target)&&!target.matches('input')&&!target.hidden?target:by('heading')).focus({preventScroll:true});
   dialog.scrollTop=frame.scroll;
 }
-function close(){trail.length=0;dialog.close()}
+function close(){
+  const leavingDetail=dialog.dataset.page==='detail';
+  trail.length=0;dialog.close();
+  if(leavingDetail&&selected){
+    const line=by('rows').querySelector('[aria-current=true]');
+    if(!line)return;
+    const box=line.getBoundingClientRect();
+    if(box.bottom>$('.dock').getBoundingClientRect().top||box.top<0)
+      line.scrollIntoView({block:'nearest'});
+  }
+}
 
 // A tap must start and finish on the backdrop. Scrolling or dragging from
 // inside the sheet, or tapping its padding, must not dismiss it.
@@ -92,10 +107,17 @@ async function copyAccess(btn,value,label){
     const field=content.querySelector('input');field.value=value;field.select();
   }
 }
-function view(h){
+function view(h,fresh=false){
   clearTimeout(pollTimer);
-  home=h;mode='deals';expanded=false;scope=0;selected=null;
-  by('period').value='3';by('range').value='near';by('sort').value='recent';
+  viewVersion++;
+  if(home.report){
+    picks[mode]={selected,expanded};
+    views.set(home,{mode,scope,picks,period:by('period').value,range:by('range').value,sort:by('sort').value});
+  }
+  const prev=(!fresh&&views.get(h))||{};
+  home=h;mode=prev.mode||'deals';scope=prev.scope||0;picks=prev.picks||{};
+  selected=picks[mode]?.selected||null;expanded=!!picks[mode]?.expanded;
+  by('period').value=prev.period||'3';by('range').value=prev.range||'near';by('sort').value=prev.sort||'recent';
   close();draw();window.scrollTo(0,0);
 }
 
@@ -108,9 +130,16 @@ function showRow(r,i,deal,cases=false){
 }
 
 function highlight(record){
+  for(const cursor of by('distribution').querySelectorAll('.cursor'))cursor.setAttribute('visibility','hidden');
   for(const mark of document.querySelectorAll('.point')){
     const list=pool[mark.closest('button').dataset.mode];
-    mark.classList.toggle('picked',list[Number(mark.dataset.index)]===record);
+    const picked=list[Number(mark.dataset.index)]===record;
+    mark.classList.toggle('picked',picked);
+    if(picked){
+      const cursor=mark.ownerSVGElement.querySelector('.cursor');
+      cursor.setAttribute('cx',mark.getAttribute('cx'));
+      cursor.setAttribute('visibility','visible');
+    }
   }
   for(const line of by('rows').querySelectorAll('.line')){
     if(rows[Number(line.dataset.id)]===record)line.setAttribute('aria-current','true');
@@ -124,14 +153,19 @@ function drawList(){
   for(const k of ['deals','asks']){
     const tab=$('[data-action="'+k+'"]');
     tab.setAttribute('aria-pressed',mode===k);
-    tab.textContent=(k==='deals'?'成交':'挂牌')+' '+pool[k].length;
+    tab.innerHTML=(k==='deals'?'成交':'挂牌')+' <span>'+pool[k].length+'</span>';
     $('[data-action="metric"][data-mode="'+k+'"]').setAttribute('aria-pressed',mode===k);
   }
   const deal=mode==='deals';
   const sort=by('sort');
+  for(const choice of [sort,by('period'),by('range')]){
+    choice.parentElement.classList.toggle('changed',choice.selectedIndex!==0);
+  }
   sort.options[0].textContent=deal?'最新成交':'在售最短';
   sort.parentElement.hidden=pool[mode].length<2;
   rows=ordered(pool[mode],sort.value,home.area);
+  if(!rows.includes(selected))selected=null;
+  if(selected&&rows.indexOf(selected)>=rowLimit())expanded=true;
   const count=rowLimit();
   const units=rows.map(r=>r.unit);
   by('bounds').hidden=rows.length<2||rows.length>3;
@@ -151,14 +185,27 @@ function drawList(){
 }
 function chooseMode(next){
   if(mode===next)return;
-  mode=next;expanded=false;selected=null;drawList();
+  picks[mode]={selected,expanded};
+  mode=next;expanded=!!picks[mode]?.expanded;selected=picks[mode]?.selected||null;drawList();
 }
 function switchScope(i){
   if(scope===i)return;
-  scope=i;expanded=false;selected=null;draw();
+  if(i===1&&!pools[1].deals.length&&!pools[1].asks.length){
+    const wider=comparables(home,homes,12,false)[1];
+    const possible=wider.deals.length||wider.asks.length;
+    const reason=possible?'当前筛选范围内没有同地段样本。可放宽至全部面积和近 12 个月。':
+      home.official?'官方示例只包含成铭大厦一个小区，无法计算同地段中位价。':
+      '同地段对比需要至少两个小区的报告，且城市、城区、商圈和报告日期一致。';
+    open('同地段对比',`<div class="scope-note">${icon('pin')}<strong>${esc([home.city,home.district,home.zone].filter(Boolean).join(' · '))}</strong></div>
+      <p class="intro">${reason}</p>`+
+      (possible?action('widenZone','查看同地段全部样本'):action('close','返回同小区','secondary')));
+    return;
+  }
+  scope=i;drawMarket();
 }
 function drawMarket(){
   const h=home;
+  resetPlot();
   by('comparison').hidden=!h.report;
   $('.transactions').hidden=!h.report;
   $('.workspace').classList.toggle('incomplete',!h.report);
@@ -222,8 +269,12 @@ function method(){
     ['挂牌时间',h.date+' 在售'],
     ['成交中位价',pool.deals.length?money(median(pool.deals))+' 元/㎡':'—'],
     ['挂牌中位价',pool.asks.length?money(median(pool.asks))+' 元/㎡':'—']
-  ])+'<p class="intro">圆点代表房源单价，圆环标出中位数。价差比例用成交中位价减去挂牌中位价，再除以挂牌中位价。</p><p class="intro">同地段合并本小区和同城、同区、同商圈的其他小区，按小区去重，只比较同一报告日的样本。</p>'+action('close','返回行情','secondary'));
+  ])+'<p class="intro">圆点代表房源单价，圆环标出中位数。沿价格线滑动可预览房源，点圆点可查看详情。</p><p class="intro">价差比例用成交中位价减去挂牌中位价，再除以挂牌中位价。两组样本可能来自不同房源。</p><p class="intro">同地段合并本小区和同城、同区、同商圈的其他小区，按小区去重，只比较同一报告日的样本。</p>'+action('close','返回行情','secondary'));
 }
+enableSheets(dialog,{back,pageDetail});
+const resetPlot=enablePlot(by('distribution'),{
+  row:(type,i)=>pool[type][i],highlight,restore:()=>highlight(selected),chooseMode,inspect
+});
 function inspect(r){
   selected=r;
   if(rows.indexOf(r)>=rowLimit()&&!expanded){expanded=true;drawList()}
@@ -233,6 +284,11 @@ function pageDetail(step){
   const current=rows.indexOf(selected);
   if(current<0||!rows[current+step])return;
   inspect(rows[current+step]);
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    content.querySelector('.detail-price').animate([
+      {opacity:.45,transform:'translateX('+step*14+'px)'},{opacity:1,transform:'translateX(0)'}
+    ],{duration:180,easing:'ease-out'});
+  }
   const control=content.querySelector('[data-action="'+(step>0?'next':'previous')+'"]');
   (control?.disabled?content.querySelector('.pager button:enabled'):control)?.focus({preventScroll:true});
 }
@@ -257,8 +313,11 @@ function detail(r,deal){
     <span aria-live="polite">${index+1} / ${rows.length}</span>
     <button data-action="next" ${index===rows.length-1?'disabled':''}>下一套${icon('chevron')}</button>
   </div>`:'';
-  open(label+'详情',`<div class="detail-price ${deal?'deals':'asks'}"><h3>${esc(r.name)} · ${money(r.area)} ㎡</h3>
-    <div class="big">${money(r.price)} <em>万元</em></div>${comparison?'<p>'+comparison+'</p>':''}</div>`+items([
+  const difference=deal?dealDifference(r):'';
+  open(label+'详情',`<div class="detail-price sale-card ${deal?'deals':'asks'}"><h3>${esc(r.name)} · ${money(r.area)} ㎡</h3>
+    <div class="big">${money(r.price)} <em>万元</em></div>
+    ${difference?`<div class="negotiated">${icon('gap')}${difference}</div>`:''}
+    ${comparison?'<p>'+comparison+'</p>':''}</div>`+items([
     [label+'单价',money(r.unit)+' 元/㎡'],[deal?'成交日期':'数据日期',deal?r.date:r.asof],['户型',r.frame],['楼层',r.floor],['朝向',r.face],
     ['成交前挂牌价',r.original?money(r.original)+' 万元':null],[deal?'成交周期':'在售时长',r.days!=null&&(home!==demo||!deal)?r.days+' 天':null],
     ['来源',home.official?'贝壳示例报告 · 第 '+r.page+' 页':home.example?'示例数据':r.source||'贝壳报告 · 第 '+r.page+' 页']
@@ -271,7 +330,7 @@ function input(name,label,placeholder='',keyboard='',required=false,full=false,s
 function query(){
   draft.city??='福州市';
   const auction=draft.kind==='法拍房报告评估';
-  open('查询房源',`<form id="query" autocomplete="off">
+  open('查询房源',`<form id="query" autocomplete="off" novalidate>
     <fieldset class="kinds" aria-label="报告类型">
       <label><input type="radio" name="kind" value="二手房报告评估" ${auction?'':'checked'}><span>${icon('home')}二手房</span></label>
       <label><input type="radio" name="kind" value="法拍房报告评估" ${auction?'checked':''}><span>${icon('auction')}法拍房</span></label>
@@ -294,18 +353,42 @@ function query(){
   </form>`,'query');
   const form=by('query');
   const updateExtras=()=>{
-    const filled=[...form.querySelectorAll('details input')].some(el=>el.value.trim());
-    form.querySelector('summary small').textContent=filled?'已填写':'选填';
+    const n=[...form.querySelectorAll('details input')].filter(el=>el.value.trim()).length;
+    const parts=['rooms','halls','toilets'].map((key,i)=>{
+      const v=form.elements[key].value.trim();
+      return v?v+['室','厅','卫'][i]:'';
+    }).join('');
+    form.querySelector('summary small').textContent=n?(parts||'已填 '+n+' 项'):'选填';
   };
   updateExtras();
   form.addEventListener('input',()=>{
     draft=Object.fromEntries(new FormData(form));
+    clearFieldError(form);
     txt('message','');updateExtras();
   });
 }
+function clearFieldError(form){
+  const field=form.querySelector('[aria-invalid]');
+  field?.removeAttribute('aria-invalid');
+  field?.removeAttribute('aria-describedby');
+  form.querySelector('.field-hint')?.remove();
+}
+function fieldError(form,e){
+  const input=form.elements.namedItem(e.field);
+  if(!(input instanceof HTMLInputElement))return false;
+  clearFieldError(form);
+  const extras=input.closest('details');
+  if(extras)extras.open=true;
+  const hint=document.createElement('small');
+  hint.className='field-hint';hint.id='fieldHint';hint.role='alert';hint.textContent=e.message;
+  input.closest('.field').append(hint);
+  input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby',hint.id);
+  input.focus({preventScroll:true});requestAnimationFrame(alignForm);
+  return true;
+}
 // A phone keyboard can shorten the visual viewport without resizing the page.
 function alignForm(){
-  if(!dialog.open||dialog.dataset.page!=='query')return;
+  if(!dialog.open||!['query','records'].includes(dialog.dataset.page))return;
   const viewport=window.visualViewport;
   const keyboard=viewport&&viewport.scale===1&&innerHeight-viewport.height>100&&innerWidth<620;
   dialog.style.bottom=keyboard?Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px':'';
@@ -360,9 +443,48 @@ function exampleValuation(){
 function settings(){
   if(online&&isOwner())open('分享',action('share','复制分享链接')+action('ownerLink','复制我的专属链接','secondary')+action('revoke','停用分享链接','plain danger'));
 }
-function history(){
-  open('查询记录',homes.map((h,i)=>`<button class="line" data-action="select" data-id="${i}"><span>${esc(h.name)} · ${money(h.area)} ㎡<small>${esc(h.city)}　${esc(h.inputDate||h.date)}</small></span><small>${esc(h.report?'已生成':h.reportState)}</small></button>`).join('')+
-    (!homes.length?'<div class="empty">'+icon('history')+'暂无查询记录</div>':'')+action('new','查询房源')+action('demo','福州示例','plain'));
+function history(switching=false){
+  const samples=[[reportExample,'sampleReport','官方示例'],[demo,'demo','模拟数据']];
+  open(switching?'切换房源':'查询记录',`
+    <div class="record-tools">
+      <label class="control" hidden>${icon('search')}<input id="findHome" type="search" enterkeyhint="search" autocomplete="off" aria-label="搜索查询记录" placeholder="搜索小区、地址或面积"></label>
+      ${action('new','查询新房源')}
+    </div>
+    <div id="records" data-switching="${switching}"></div>
+    <div class="record-examples"><h3>示例房源</h3>
+      ${samples.map(([h,act,source])=>`<button data-action="${act}" ${h===home?'aria-current="true"':''}>
+        <span class="symbol">${icon(h.official?'report':'home')}</span>
+        <span><strong>${h.name}</strong><small>${h.city.slice(0,-1)} · ${h.area} ㎡ · ${source}</small></span>
+        ${h===home?'<small>当前</small>':icon('chevron')}
+      </button>`).join('')}
+    </div>`,'records');
+  by('findHome').addEventListener('input',()=>{dialog.scrollTop=0;renderRecords()});
+  by('findHome').addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&!e.isComposing)e.currentTarget.blur();
+  });
+  renderRecords();
+}
+function renderRecords(){
+  if(!dialog.open||dialog.dataset.page!=='records')return;
+  const field=by('findHome');
+  field.parentElement.hidden=homes.length<4;
+  const key=s=>String(s).normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  const q=key(field.value);
+  content.querySelector('.record-examples').hidden=!!q;
+  const matches=homes.filter(h=>[h.name,h.city,h.input?.address,h.area,h.district,h.zone,h.inputDate].some(v=>v!=null&&key(v).includes(q)));
+  const empty=historyLoading?'正在读取查询记录':q?'未找到匹配的房源':'暂无查询记录';
+  by('records').hidden=by('records').dataset.switching==='true'&&!historyLoading&&!homes.length;
+  by('records').innerHTML=matches.map(h=>{
+    const status=h.report?'已生成':h.reportState||'待查询';
+    const amount=h.report&&h.price?h.price:h.valuation?.price;
+    const label=h.report&&h.price?'报告总价':h.valuation?'壳e估':'';
+    return `<button class="line" data-action="select" data-id="${esc(h.id)}" ${h===home?'aria-current="true"':''}>
+      <span><strong>${esc(h.name)}</strong>${h===home?'<em>当前</em>':''}
+        <small>${esc(h.city)} · ${money(h.area)} ㎡ · ${esc(h.inputDate||h.date)}</small>
+      </span>
+      <span>${amount?`<b>${money(amount)} <em>万</em></b><small>${label}</small>`:`<small>${esc(status)}</small>`}</span>
+    </button>`;
+  }).join('')||`<div class="empty">${icon(q?'search':'history')}${empty}${q?action('clearSearch','清空搜索','plain'):''}</div>`;
 }
 function showReport(){
   const h=home;
@@ -440,16 +562,21 @@ async function refresh(h,first=false){
   if(h.pending&&home===h)pollTimer=setTimeout(()=>refresh(h).catch(errors),4000);
 }
 async function sync(){
-  online=true;draw();
-  const list=await rpc('history');
-  const prior=[];
-  for(const r of [...list.records].reverse()){
-    if(!homes.some(h=>h.id===r.id))prior.push(updateRecord(r));
+  const version=viewVersion;
+  online=true;historyLoading=true;draw();renderRecords();
+  try{
+    const list=await rpc('history');
+    const prior=[];
+    for(const r of [...list.records].reverse()){
+      if(!homes.some(h=>h.id===r.id))prior.push(updateRecord(r));
+    }
+    await restoreSummaries(prior);
+  }finally{
+    historyLoading=false;renderRecords();
   }
-  await restoreSummaries(prior);
   // A phone may already be typing while the history request is in flight.
   // Only refresh the underlying prices. Keep the active form and its values.
-  if(home.id||home.official)return;
+  if(version!==viewVersion||home.id||home.official||dialog.dataset.page==='records'&&dialog.open)return;
   if(homes.length){home=homes[0];draw();await refresh(home,true)}
   else if(!dialog.open&&!openedDirectly)query();
 }
@@ -480,11 +607,11 @@ document.addEventListener('submit',async e=>{
       if(!dialog.open)notice('已提交，可在查询记录中查看');
       return;
     }
-    view(row);draft={city:h.city};
+    view(row,true);draft={city:h.city};
     await refresh(row,true);
   }catch(e){
     if(dialog.open&&!content.contains(form))notice(e.message);
-    else errors(e);
+    else if(!dialog.open||!e.field||!fieldError(form,e))errors(e);
   }finally{b.disabled=false;label.textContent='查价并生成报告'}
 });
 document.addEventListener('click',async e=>{
@@ -504,30 +631,21 @@ document.addEventListener('click',async e=>{
       }
       case 'preview':
         if(btn.dataset.kind==='valuation')drill(exampleValuation);
-        else view(reportExample);
+        else view(reportExample,true);
         break;
       case 'previous':pageDetail(-1);break;
       case 'next':pageDetail(1);break;
       case 'scope':switchScope(index);break;
       case 'other':switchScope(1-scope);break;
+      case 'widenZone':close();by('range').value='all';by('period').value='12';scope=1;resetFilter();break;
       case 'method':method();break;
       case 'deals':case 'asks':chooseMode(act);break;
       case 'metric':chooseMode(btn.dataset.mode);break;
-      case 'track':{
-        const type=btn.dataset.mode;
-        chooseMode(type);
-        if(!e.detail)break;
-        const x=e.clientX-btn.querySelector('svg').getBoundingClientRect().left;
-        const points=[...btn.querySelectorAll('.point')];
-        const distance=point=>Math.abs(point.cx.baseVal.value-x);
-        const nearest=points.sort((a,b)=>distance(a)-distance(b))[0];
-        if(nearest&&distance(nearest)<=18){
-          inspect(pool[type][Number(nearest.dataset.index)]);
-        }
-        break;
-      }
       case 'allAreas':by('range').value='all';resetFilter();break;
-      case 'more':expanded=!expanded;drawList();break;
+      case 'more':
+        expanded=!expanded;
+        if(!expanded&&rows.indexOf(selected)>=rowLimit())selected=null;
+        drawList();break;
       case 'detail':inspect(rows[index]);break;
       case 'caseRow':drill(()=>detail(home.cases[index],true));break;
       case 'cases':showCases();break;
@@ -540,9 +658,16 @@ document.addEventListener('click',async e=>{
       case 'report':showReport();break;
       case 'valuation':home.official?showReport():showValuation();break;
       case 'retryForm':draft={...home.input};drill(query);break;
-      case 'new':case 'search':drill(query);break;
-      case 'history':drill(history);break;
-      case 'select':view(homes[index]);await refresh(home);break;
+      case 'new':drill(query);break;
+      case 'search':drill(()=>history(true));break;
+      case 'clearSearch':by('findHome').value='';dialog.scrollTop=0;renderRecords();by('findHome').focus();break;
+      case 'history':drill(()=>history(false));break;
+      case 'sampleReport':view(reportExample);break;
+      case 'select':{
+        const target=homes.find(h=>h.id===btn.dataset.id);
+        if(!target){errors(Error('记录已更新，请重新选择'));break}
+        view(target);await refresh(target);break;
+      }
       case 'refresh':await refresh(home);break;
       case 'loadPdf':{
         const h=home;await loadReport(h);
@@ -565,9 +690,9 @@ document.addEventListener('click',async e=>{
     }
   }catch(e){errors(e)}finally{btn.disabled=false}
 });
-function resetFilter(){expanded=false;selected=null;drawMarket()}
+function resetFilter(){drawMarket()}
 for(const id of ['range','period'])by(id).onchange=resetFilter;
-by('sort').onchange=()=>{expanded=false;selected=null;drawList()};
+by('sort').onchange=drawList;
 wide.addEventListener('change',()=>{if(home.report)drawList()});
 by('rows').addEventListener('pointerover',event=>{
   const line=event.target.closest('.line');

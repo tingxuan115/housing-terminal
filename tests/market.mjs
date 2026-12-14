@@ -1,8 +1,24 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {distribution,ordered,scaleFor,spread} from '../src/market.js';
-import {comparables,median} from '../docs/domain.js';
+import {distribution,ordered,scaleFor,spread,dealDifference} from '../src/market.js';
+import {comparables,median,normalizeHome} from '../docs/domain.js';
 import {sample} from '../docs/sample.js';
+
+test('transaction discount only uses the same property’s recorded asking total',()=>{
+  assert.equal(dealDifference({price:953,original:1050}),'成交较挂牌低 97 万元（9.2%）');
+  assert.equal(dealDifference({price:120,original:120}),'与成交前挂牌价持平');
+  assert.equal(dealDifference({price:121,original:120}),'成交较挂牌高 1 万元（0.8%）');
+  assert.equal(dealDifference({price:119.99,original:120}),'成交较挂牌低 100 元（不足 0.1%）');
+  assert.equal(dealDifference({price:953}),'');
+  assert.equal(dealDifference({price:953,original:0}),'');
+});
+
+test('invalid input identifies the field to focus, including the collapsed section',()=>{
+  const input={city:'北京',address:'测试小区',area:'88.5',kind:'二手房报告评估'};
+  for(const [field,value] of Object.entries({city:'',address:'',area:'0',rooms:'3.5',floor:'13',totalFloor:'0'})){
+    assert.throws(()=>normalizeHome({...input,totalFloor:'12',[field]:value}),{field});
+  }
+});
 
 test('the gap is measured from the listing median, including the percentage',()=>{
   const [same,zone]=comparables(sample(),[],3,true);

@@ -1,15 +1,20 @@
 export const levels={house:'房屋级',resblock:'楼盘级',bizcircle:'商圈级',district:'城区级',city:'城市级'};
+function invalid(field,message){
+  throw Object.assign(Error(message),{field});
+}
 function validateHome(h){
     if(!['法拍房报告评估','二手房报告评估'].includes(h.kind))throw Error('请选择报告类型');
-    if(!/^.{1,20}市$/u.test(h.city)||/\s/.test(h.city))throw Error('请输入标准城市名，如福州市');
-    if(!/^\d+(\.\d{1,2})?$/.test(h.area)||!(+h.area>0&&+h.area<1e8))throw Error('建筑面积应为正数，最多两位小数');
-    if(!h.address || h.address===h.city || !h.address.startsWith(h.city))throw Error('请核对城市和详细地址');
-    if(Object.values(h).some(v=>typeof v==='string'&&/[\x00-\x1F\u200B-\u200D\uFEFF]/.test(v)))throw Error('请去掉隐藏字符');
-    for(const k of ['rooms','halls','toilets','floor','totalFloor']){
-      if(h[k]!==''&&h[k]!=null&&!/^\d{1,3}$/.test(h[k]))throw Error('层数和户型请填写整数');
+    if(!/^.{1,20}市$/u.test(h.city)||/\s/.test(h.city))invalid('city','请输入标准城市名，如福州市');
+    if(!/^\d+(\.\d{1,2})?$/.test(h.area)||!(+h.area>0&&+h.area<1e8))invalid('area','请输入正数，最多两位小数');
+    if(!h.address || h.address===h.city || !h.address.startsWith(h.city))invalid('address','请核对城市和详细地址');
+    for(const [key,v] of Object.entries(h)){
+      if(typeof v==='string'&&/[\x00-\x1F\u200B-\u200D\uFEFF]/.test(v))invalid(key,'请去掉隐藏字符');
     }
-    if((h.totalFloor&&+h.totalFloor===0)||(h.floor&&+h.floor===0))throw Error('楼层应大于零');
-    if(h.totalFloor&&+h.floor>+h.totalFloor)throw Error('所在楼层超过总楼层');
+    for(const k of ['rooms','halls','toilets','floor','totalFloor']){
+      if(h[k]!==''&&h[k]!=null&&!/^\d{1,3}$/.test(h[k]))invalid(k,'层数和户型请填写整数');
+    }
+    for(const key of ['floor','totalFloor'])if(h[key]&&+h[key]===0)invalid(key,'楼层应大于零');
+    if(h.totalFloor&&+h.floor>+h.totalFloor)invalid('floor','所在楼层超过总楼层');
 }
 export function normalizeHome(raw){
   const fields=['kind','city','area','address','rooms','building','unit','floor','totalFloor','room','halls','toilets'];
@@ -18,15 +23,16 @@ export function normalizeHome(raw){
     if(!['string','number'].includes(typeof v)||String(v).length>160)throw Error('请核对输入字段');
     return [k,String(v).normalize('NFKC').trim()];
   }));
-  if(!h.city)throw Error('请填写城市');
+  if(!h.city)invalid('city','请填写城市');
   if(!h.city.endsWith('市'))h.city+='市';
-  if(!h.address)throw Error('请填写详细地址');
+  if(!h.area)invalid('area','请填写建筑面积');
+  if(!h.address)invalid('address','请填写详细地址');
   h.address=h.address.replace(/\s+/g,'').replace(/^.{2,6}?省(?=.{2,8}?市)/,'');
   const short=h.city.slice(0,-1);
   if(short&&h.address.startsWith(short)&&/^[^市区县]{1,6}[区县]/u.test(h.address.slice(short.length)))
     h.address=h.city+h.address.slice(short.length);
   const city=h.address.match(/^([^区县路街镇村巷市]{2,8}?市)(?=[^市区县]{1,8}?[区县])/u)?.[1];
-  if(city&&city!==h.city&&!h.address.startsWith(h.city))throw Error('请核对城市和地址');
+  if(city&&city!==h.city&&!h.address.startsWith(h.city))invalid('address','请核对城市和地址');
   if(!h.address.startsWith(h.city))h.address=h.city+h.address;
   validateHome(h); h.area=Number(h.area);
   return h;

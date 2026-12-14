@@ -14,6 +14,17 @@ export function spread(deal,ask){
   return {diff,percent:(100*Math.abs(diff)/ask).toFixed(1)};
 }
 
+// Only compare this transaction with its own historical asking price.
+// Preserve the displayed sign even for changes smaller than 0.1 percent.
+export function dealDifference({price,original}){
+  if(!(price>0&&original>0)||!Number.isFinite(price+original))return '';
+  const yuan=Math.round(price*10000)-Math.round(original*10000);
+  if(!yuan)return '与成交前挂牌价持平';
+  const rate=Math.abs(yuan)/(original*100);
+  const amount=Math.abs(yuan)<10000?money(Math.abs(yuan))+' 元':money(Math.abs(yuan)/10000)+' 万元';
+  return '成交较挂牌'+(yuan<0?'低 ':'高 ')+amount+'（'+(rate<.05?'不足 0.1':rate.toFixed(1))+'%）';
+}
+
 // The two samples share one unit-price axis. Keep it stable across tab and sort changes.
 export function scaleFor(units){
   const low=Math.min(...units),high=Math.max(...units);
@@ -37,7 +48,8 @@ function track(type,rows,x){
     ${vals.map((v,i)=>`<circle class="point" data-index="${i}" cx="${x(v)}%" cy="50%" r="4"/>`).join('')}
     <circle class="halo" cx="${x(mid)}%" cy="50%" r="10"/>
     <circle class="middle" cx="${x(mid)}%" cy="50%" r="6.2"/>
-    <circle class="core" cx="${x(mid)}%" cy="50%" r="2.5"/>`;
+    <circle class="core" cx="${x(mid)}%" cy="50%" r="2.5"/>
+    <circle class="cursor" cy="50%" r="10.5" visibility="hidden"/>`;
   return `<button class="track ${type}" data-action="track" data-mode="${type}" ${rows.length?'':'disabled'}
     aria-label="${label}${rows.length?'单价 '+money(from)+' 至 '+money(to)+' 元每平方米，查看样本':'暂无样本'}">
     <span>${label}</span><svg aria-hidden="true" width="100%" height="100%">
