@@ -1,0 +1,67 @@
+// Run with Playwright and its browsers installed: node tests/phone.cjs
+// Only serve the built frontend in memory. No credentials, requests or real homes.
+const {chromium,webkit}=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const root=path.resolve(__dirname,'../docs');
+
+async function verify(browser,height){
+  const page=await browser.newPage({isMobile:true,hasTouch:true,deviceScaleFactor:3,
+    viewport:{width:402,height},screen:{width:402,height:874},colorScheme:height===754?'dark':'light',locale:'zh-CN'});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(7000);
+  await page.route('**/*',route=>{
+    const file=new URL(route.request().url()).pathname.slice(1);
+    if(!/^(query\.html|icon\.svg|layout-[A-Z0-9]+\.css|terminal-[A-Z0-9]+\.js)$/.test(file))return route.abort();
+    return route.fulfill({path:path.join(root,file)});
+  });
+  const el=s=>page.locator(s);
+  const tap=name=>el('[data-action="'+name+'"]:visible').first().tap();
+  const rect=s=>el(s).boundingBox();
+  await page.goto('https://housing.test/query.html');
+  await el('#query').waitFor();
+  await el('.kinds label:last-child').tap();
+  await el('[name=area]').fill('88.5');
+  await el('summary').tap();
+  await page.setViewportSize({width:402,height:370});
+  await el('[name=totalFloor]').fill('18');
+  await page.waitForFunction(()=>{
+    const field=document.querySelector('[name=totalFloor]').getBoundingClientRect();
+    return field.top>=document.querySelector('.modal-header').getBoundingClientRect().bottom&&field.bottom<=innerHeight;
+  });
+  await page.setViewportSize({width:402,height});
+  await tap('close');
+  const list=await rect('.transactions'),dock=await rect('.dock');
+  assert.ok(list.y+list.height<=dock.y,'Both visible rows should fit above the action bar');
+  assert.match(await el('#spread').innerText(),/成交较挂牌低\s*1,384.*9\.5%/);
+  await tap('other');
+  await tap('asks');
+  await el('#sort').selectOption('area');
+  const point=await rect('.asks.track .point[data-index="0"]');
+  await page.touchscreen.tap(point.x+point.width/2,point.y+point.height/2);
+  await el('#sheet[open]').waitFor();
+  assert.match(await el('#content').innerText(),/88\.8 万元/);
+  await tap('close');
+  assert.equal(await el('#rows .line[aria-current=true]').count(),1);
+  assert.equal(await el('.point.picked').count(),1);
+  await tap('new');
+  assert.equal(await el('[name=area]').inputValue(),'88.5');
+  assert.equal(await el('[name=totalFloor]').inputValue(),'18');
+  assert.equal(await el('[name=kind]:checked').inputValue(),'法拍房报告评估');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+
+(async()=>{
+  for(const engine of [chromium,webkit]){
+    const browser=await engine.launch(engine===chromium&&process.platform==='win32'?{channel:'msedge'}:{});
+    try{
+      for(const h of [714,754,874]){
+        await verify(browser,h);
+        console.log('PASS',engine.name(),402,h);
+      }
+    }finally{await browser.close()}
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});

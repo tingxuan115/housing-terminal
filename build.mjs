@@ -15,6 +15,7 @@ await fs.writeFile('docs/.nojekyll','');
 // together so that a new entry point can never import an old sign-in screen.
 const {outputFiles}=await build({
   entryPoints:{terminal:'docs/app.js',layout:'docs/style.css'},
+  loader:{'.svg':'dataurl'},
   bundle:true, write:false, minify:true, charset:'utf8', format:'esm',
   target:['safari15.4','chrome100'], external:['./vendor/*'],
   outdir:'docs',entryNames:'[name]-[hash]'
