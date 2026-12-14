@@ -19,6 +19,10 @@ button {text-align:left;min-height:44px;transition:background-color .16s,color .
 button:active:not(:disabled),.primary:active {transform:scale(.98)}
 button:disabled {cursor:default}
 button:disabled:not(.track) {opacity:.66}
+button[aria-busy=true]::after {content:"";width:13px;height:13px;flex:none;border-radius:50%;
+  border:2px solid currentColor;border-right-color:transparent;animation:spin .65s linear infinite}
+button[aria-busy=true]>.icon {display:none}
+button[aria-busy=true] {cursor:progress}
 a {text-decoration:none}
 :focus-visible {outline:3px solid #79bcff;outline-offset:2px}
 b,h1,h2,h3,strong {font-weight:650}
@@ -26,7 +30,7 @@ small {font-size:12px;color:var(--muted)}
 em {font-style:normal}
 [hidden] {display:none!important}
 .symbols {position:absolute;width:0;height:0;overflow:hidden}
-.icon {width:19px;height:19px;display:block;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.icon {width:19px;height:19px;display:block;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;pointer-events:none}
 .wrap {width:min(100%,710px);padding-inline:var(--gutter);margin:auto}
 .row,.bar,.tools,.tools button,h1,.search,.address,#source,.tabs,.filters,.select,.spread,.parallel,.service,.primary,.secondary,.plain,.expand,.charge,.control,summary {display:flex;align-items:center}
 .row,.bar,.parallel {justify-content:space-between}
@@ -197,13 +201,21 @@ progress {width:60%;accent-color:var(--blue);height:6px;margin:20px auto 5px}
 .empty .plain {min-height:36px}
 
 /* Sheets and the direct query entry */
-body:has(dialog[open]) {overflow:hidden}
-dialog {--inset:21px;position:fixed;inset:auto 0 0;margin:auto;color:var(--ink);background:var(--surface);
-  width:min(100%,488px);max-width:100%;max-height:92vh;max-height:92dvh;padding:0 0 calc(18px + env(safe-area-inset-bottom));
+html:has(#sheet[open]),body:has(#sheet[open]) {overflow:hidden;overscroll-behavior:none}
+dialog {--inset:21px;position:fixed;inset:0;width:100%;height:100%;max-height:none;max-width:none;
+  border:0;margin:0;padding:0;color:var(--ink);background:transparent;overflow:hidden;overscroll-behavior:none}
+dialog::backdrop {background:transparent}
+#shade {position:absolute;inset:0;background:#0d214968;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
+  cursor:pointer;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+#panel {position:absolute;inset:auto 0 0;margin:auto;background:var(--surface);overflow:auto;overflow-anchor:none;
+  width:min(100%,488px);max-height:92%;padding:0 0 calc(18px + env(safe-area-inset-bottom));
   overscroll-behavior:contain;border:0;border-radius:24px 24px 0 0;box-shadow:0 14px 80px #04193b33}
-dialog[open] {animation:enter .23s cubic-bezier(.21,.8,.28,1)}
-dialog::backdrop {background:#0d214968;-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}
-@keyframes enter {from{opacity:.2;transform:translateY(18px)}}
+dialog[open] #shade {animation:shade-in .16s ease-out}
+dialog[open] #panel {animation:enter .21s cubic-bezier(.2,.78,.25,1)}
+dialog[data-closing] #panel {pointer-events:none;animation:none}
+dialog[data-closing] #shade {animation:none}
+@keyframes shade-in {from{opacity:0}}
+@keyframes enter {from{opacity:.25;transform:translateY(24px)}}
 .modal-header {padding:0 var(--inset);position:sticky;top:0;z-index:3;background:var(--surface);min-height:65px;border-bottom:1px solid var(--line)}
 .modal-header button {display:grid;place-items:center;width:44px;margin-right:-9px;color:var(--muted);border-radius:50%}
 #heading:focus {outline:none}
@@ -231,6 +243,12 @@ dialog[data-page=query] h2 {font-size:23px;letter-spacing:.03em}
 .control input,input[readonly] {width:100%;height:45px;outline:none;color:var(--ink);font-weight:400;font-size:16px;caret-color:var(--blue)}
 .control input::placeholder {font-size:15px;color:var(--muted);opacity:.82}
 .control .icon {width:17px;height:17px;color:var(--blue)}
+.control .erase {display:grid;place-items:center;flex:none;min-width:36px;margin:0 -7px;
+  padding:0;min-height:44px;cursor:pointer}
+.control .erase:last-child {margin-right:-9px}
+.erase .icon {width:17px;height:17px;padding:2px;border-radius:50%;background:var(--muted);color:var(--surface);opacity:.8;stroke-width:2.5}
+.control input:placeholder-shown+.erase {display:none}
+.control:has(.erase) input {min-width:0}
 summary {list-style:none;cursor:pointer;font-size:14px;font-weight:500;gap:8px;min-height:54px;color:var(--body)}
 summary::-webkit-details-marker {display:none}
 summary .icon {margin-left:auto;transform:rotate(90deg);color:var(--muted);transition:transform .2s}
@@ -286,9 +304,12 @@ progress:indeterminate {display:none}
   .service {min-height:54px}
   .spread {min-height:40px}
   .service,.line,.expand {scroll-margin-bottom:calc(75px + env(safe-area-inset-bottom))}
-  dialog {scroll-padding-top:82px;scroll-padding-bottom:14px}
-  body:has(dialog[open]) .workspace,body:has(dialog[open]) header,body:has(dialog[open]) .dock {filter:blur(4px)}
-  dialog::backdrop {-webkit-backdrop-filter:none;backdrop-filter:none;background:#0a234a70}
+  #panel {scroll-padding-top:82px;scroll-padding-bottom:14px}
+  #shade {background:#0a234a70;-webkit-backdrop-filter:none;backdrop-filter:none}
+  body:has(dialog[open]:not([data-closing])) :is(.workspace,header,.dock,#attribution) {filter:blur(3px)}
+  @media (prefers-reduced-motion:no-preference){
+    .workspace,header,.dock,#attribution {transition:filter .15s ease-out}
+  }
 }
 @media (max-width:619px) and (max-height:759px) {
   .line {min-height:62px;padding-block:8px}
@@ -303,7 +324,8 @@ progress:indeterminate {display:none}
 }
 @media (min-width:620px) {
   :root {--pad:24px;--gutter:24px}
-  dialog {--inset:26px;inset:0;border-radius:22px;height:max-content;padding-bottom:24px}
+  dialog {--inset:26px}
+  #panel {inset:0;border-radius:22px;height:max-content;padding-bottom:24px}
   header::before {background-position:right max(0px,calc(50% - 385px)) center;background-size:auto 125%}
   .property {padding:13px 0 22px}
   .search {font-size:32px}
@@ -446,7 +468,7 @@ progress:indeterminate {display:none}
   :root {color-scheme:dark;--bg:#0b1221;--surface:#151f32;--ink:#eff5ff;--body:#c2d0e5;--muted:#9caec9;--field:#1e2c42;--active:#2b3d59;--wash:#1a3256;--line:#293851;--blue:#75adff;--teal:#46d7be;--danger:#ff948a;--shadow:0 3px 18px #0002,inset 0 0 0 1px #ffffff08}
   header,.modal-header {--sky:linear-gradient(110deg,#102c66,#113d87 65%,#134e9a)}
   header::before {opacity:.82}
-  dialog::backdrop {background:#03081394}
+  #shade {background:#03081394}
   .primary {background:linear-gradient(110deg,#216dea,#1355ce)}
 }
 @media (prefers-reduced-motion:reduce) {
@@ -527,15 +549,15 @@ dialog[data-page=detail] dl div {padding-block:10px}
 .negotiated .icon {width:16px;height:16px;color:var(--series)}
 .sale-card .negotiated+p {margin-top:6px;font-size:12px;color:var(--muted)}
 dialog[data-page=detail] #content {touch-action:pan-y pinch-zoom}
-dialog[data-page=detail],dialog[data-page=caseDetail] {overflow-x:hidden}
+dialog[data-page=detail] #panel,dialog[data-page=caseDetail] #panel {overflow-x:hidden}
 dialog[data-page=detail] .pager {position:sticky;bottom:0;background:var(--surface);box-shadow:0 -7px 12px var(--surface);padding:4px 0}
 .field:has([aria-invalid=true]) .control {border-color:var(--danger);box-shadow:none}
 .field-hint {display:block;color:var(--danger);margin:6px 0 0;line-height:1.45}
 #query summary small {white-space:nowrap;max-width:44%;text-overflow:ellipsis;overflow:hidden}
 #query summary:has(+ .inputs [aria-invalid=true]) small {color:var(--danger)}
 /* Property picker */
-dialog[data-page=records]:has(.record-tools .control:not([hidden])) {
-  height:min(690px,92vh);height:min(690px,92dvh);scroll-padding-top:143px
+dialog[data-page=records]:has(.record-tools .control:not([hidden])) #panel {
+  height:min(690px,92%);scroll-padding-top:143px
 }
 .record-tools {position:sticky;top:65px;background:var(--surface);display:flex;align-items:center;gap:10px;padding:12px 0;z-index:1}
 .record-tools .control {margin:0;font-weight:400;min-width:0}
@@ -558,9 +580,8 @@ dialog[data-page=records]:has(.record-tools .control:not([hidden])) {
 .record-examples button+button {border-top:1px solid var(--line)}
 @media(max-width:619px){
   .modal-header {touch-action:none;-webkit-user-select:none;user-select:none;padding-top:6px}
-  .modal-header::before {content:"";position:absolute;top:7px;left:calc(50% - 17px);width:34px;height:4px;background:var(--muted);opacity:.3;border-radius:4px;pointer-events:none}
+  .modal-header::before {content:"";position:absolute;top:7px;left:calc(50% - 20px);width:40px;height:4px;background:var(--muted);opacity:.35;border-radius:4px;pointer-events:none}
   dialog:is([data-page=query],[data-page=example]) .modal-header::before {background:white;opacity:.56}
-  dialog[open] {animation:enter .2s cubic-bezier(.22,.75,.25,1)}
   dialog[data-page=detail] .pager button {min-height:44px}
   .detail-price.sale-card {padding:14px 15px}
   .sale-card .big {font-size:34px}
@@ -579,12 +600,13 @@ dialog[data-page=records]:has(.record-tools .control:not([hidden])) {
 
 /* Keep both query paths within one tap when a direct link opens a sheet. */
 dialog[data-page=query] #heading {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
-#lookupMode {display:flex;gap:22px;align-items:center;flex:1}
+#lookupMode {display:flex;position:relative;gap:var(--tab-gap);align-items:center;flex:1;--tab-gap:16px;--tab-size:66px}
 #lookupMode button {position:relative;display:flex;align-items:center;margin:0;width:auto;min-height:48px;
-  border-radius:0;font-size:19px;font-weight:550;white-space:nowrap;color:#d3e6ff}
+  width:var(--tab-size);justify-content:center;border-radius:7px;font-size:20px;font-weight:550;white-space:nowrap;color:#d3e6ff}
 #lookupMode button[aria-pressed=true] {color:white;font-size:22px;font-weight:700}
-#lookupMode button[aria-pressed=true]::after {content:"";position:absolute;bottom:1px;left:50%;width:24px;
-  height:3px;border-radius:4px;transform:translateX(-50%);background:#fff}
+#lookupMode::after {content:"";position:absolute;bottom:1px;left:calc((var(--tab-size) - 24px)/2);width:24px;pointer-events:none;
+  height:3px;border-radius:4px;background:#fff;transition:transform .21s cubic-bezier(.17,.75,.24,1)}
+#lookupMode:has(button:last-child[aria-pressed=true])::after {transform:translateX(calc(var(--tab-size) + var(--tab-gap)))}
 .building-fields {grid-template-columns:minmax(90px,31%) 1fr;margin:12px 0 18px;gap:10px}
 .building-fields .full {grid-column:auto}
 .building-fields .control {padding-inline:10px;gap:5px}
@@ -602,7 +624,7 @@ dialog[data-page=query] #heading {position:absolute;width:1px;height:1px;clip-pa
 #recentBuildings time {margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
 #recentBuildings .icon {width:15px;height:15px;color:var(--muted)}
 @media(max-width:365px){
-  #lookupMode {gap:14px}
+  #lookupMode {--tab-size:54px;--tab-gap:10px}
   #lookupMode button {font-size:16px}
   #lookupMode button[aria-pressed=true] {font-size:18px}
   .building-fields {grid-template-columns:1fr}

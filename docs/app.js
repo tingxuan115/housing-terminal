@@ -15,7 +15,9 @@ let pools=[],pool;
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const action=(act,label,style='primary')=>`<button class="${style}" type="button" data-action="${act}">${esc(label)}</button>`;
 const items=arr=>'<dl>'+arr.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')+'</dl>';
-const dialog=by('sheet'),content=by('content');
+const dialog=by('sheet'),panel=by('panel'),content=by('content');
+const showing=()=>dialog.open&&!dialog.hasAttribute('data-closing');
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const demo=sample(),homes=[];
 const directEntry='https://tingxuan115.github.io/housing-terminal/query.html#access=';
 let home=demo,scope=0,mode='deals',expanded=false,rows=[],online=false,toastTimer,draft={},pollTimer,selected=null;
@@ -26,6 +28,21 @@ const sameLabel=()=>overview?'同楼盘':'同小区';
 let picks={},historyLoading=false,viewVersion=0;
 function notice(s){clearTimeout(toastTimer);txt('status',s);by('status').hidden=false;toastTimer=setTimeout(()=>by('status').hidden=true,4300)}
 const trail=[];
+let resizeAnimation,navAnimation;
+function animateNavigation(dir){
+  navAnimation?.cancel();
+  if(reduceMotion.matches)return;
+  navAnimation=content.animate([{opacity:.55,transform:'translateX('+dir*10+'px)'},{opacity:1,transform:'translateX(0)'}],
+    {duration:155,easing:'ease-out'});
+}
+function resizeSheet(before){
+  if(reduceMotion.matches||!before||!showing()||document.activeElement?.matches('input'))return;
+  resizeAnimation?.cancel();
+  const after=panel.offsetHeight;
+  if(Math.abs(before-after)<4)return;
+  resizeAnimation=panel.animate([{height:before+'px'},{height:after+'px'}],
+    {duration:190,easing:'cubic-bezier(.2,.75,.25,1)'});
+}
 function setHeading(title,tag){
   txt('heading',title);
   dialog.dataset.page=tag;
@@ -37,31 +54,39 @@ function setHeading(title,tag){
     for(const b of by('lookupMode').children)b.setAttribute('aria-pressed',(b.dataset.mode==='community')===small);
     dialog.querySelector('[data-action="example"]').textContent=small?'查看示例':'填入示例';
   }
-  dialog.style.bottom='';dialog.style.maxHeight='';
+  panel.style.bottom='';panel.style.maxHeight='';
 }
 function open(title,body,tag=''){
-  const updating=dialog.open&&tag&&dialog.dataset.page===tag;
-  const scroll=updating?dialog.scrollTop:0;
+  if(dialog.hasAttribute('data-closing'))return;
+  const updating=showing()&&tag&&dialog.dataset.page===tag;
+  const active=updating&&content.contains(document.activeElement)?document.activeElement.dataset.action:null;
+  resizeAnimation?.cancel();
+  const scroll=updating?panel.scrollTop:0;
   setHeading(title,tag);
   txt('message','');
   content.innerHTML=body;
-  if(!dialog.open)dialog.showModal();
+  if(!showing())dialog.showModal();
   if(!updating)by('heading').focus({preventScroll:true});
-  dialog.scrollTop=scroll;
+  else if(active)content.querySelector('[data-action="'+active+'"]:enabled')?.focus({preventScroll:true});
+  panel.scrollTop=scroll;
 }
 // Keep live form controls (including incomplete input), focus and scroll on drill-down.
 function drill(next){
-  if(dialog.open){
-    const frame={title:by('heading').textContent,tag:dialog.dataset.page,scroll:dialog.scrollTop,
+  const nested=showing();
+  if(nested){
+    const frame={title:by('heading').textContent,tag:dialog.dataset.page,scroll:panel.scrollTop,
       focus:document.activeElement,message:by('message').textContent,body:document.createDocumentFragment()};
     frame.body.append(...content.childNodes);
     trail.push(frame);
   }
   next();
+  if(nested)animateNavigation(1);
 }
-function back(){
+function back(offset=0){
+  if(!showing())return;
   const frame=trail.pop();
-  if(!frame){close();return}
+  if(!frame){close({offset});return}
+  resizeAnimation?.cancel();
   setHeading(frame.title,frame.tag);
   content.replaceChildren(frame.body);txt('message',frame.message);
   if(frame.tag==='report')showReport();
@@ -70,49 +95,61 @@ function back(){
   if(frame.tag==='query')renderMatches();
   const target=frame.focus;
   (target?.isConnected&&dialog.contains(target)&&!target.matches('input')&&!target.hidden?target:by('heading')).focus({preventScroll:true});
-  dialog.scrollTop=frame.scroll;
+  panel.scrollTop=frame.scroll;
+  animateNavigation(-1);
 }
-function close(){
+function close({immediate=false,offset=0}={}){
+  if(!showing())return;
   const leavingDetail=dialog.dataset.page==='detail';
-  trail.length=0;dialog.close();
-  if(leavingDetail&&selected){
+  const leavingQuery=dialog.dataset.page==='query'||trail.some(frame=>frame.tag==='query');
+  if(!immediate&&leavingQuery){
+    // Reloading this entry must not re-open a form the user dismissed.
+    const nav=window.history;
+    nav.replaceState({...nav.state,queryDismissed:true},'');
+  }
+  trail.length=0;
+  resizeAnimation?.cancel();
+  navAnimation?.cancel();
+  const finish=()=>{
+    dialog.close();
+    delete dialog.dataset.closing;
+    panel.style.bottom='';panel.style.maxHeight='';
+    if(!leavingDetail||!selected)return;
     const line=by('rows').querySelector('[aria-current=true]');
     if(!line)return;
     const box=line.getBoundingClientRect();
-    if(box.bottom>$('.dock').getBoundingClientRect().top||box.top<0)
-      line.scrollIntoView({block:'nearest'});
-  }
+    const lower=wide.matches?innerHeight:$('.dock').getBoundingClientRect().top;
+    if(box.bottom>lower||box.top<0)line.scrollIntoView({block:'nearest'});
+  };
+  if(immediate||reduceMotion.matches){finish();return}
+  // Keep the modal in the top layer until the dismissal gesture has ended.
+  // This also blocks a second tap from activating a button behind the sheet.
+  dialog.dataset.closing='true';
+  if(document.activeElement?.matches('input'))document.activeElement.blur();
+  const out=panel.animate([{opacity:1,transform:'translateY('+offset+'px)'},{opacity:0,transform:'translateY('+(offset+36)+'px)'}],
+    {duration:130,easing:'ease-out',fill:'forwards'});
+  const fade=by('shade').animate([{opacity:1-Math.min(.52,offset/panel.offsetHeight)},{opacity:0}],{duration:130,fill:'forwards'});
+  // The browser can pause animations while restoring a tab or changing
+  // viewport size. A transparent modal must never keep intercepting input.
+  let done=false;
+  const complete=()=>{
+    if(done)return;
+    done=true;clearTimeout(timeout);
+    finish();out.cancel();fade.cancel();
+  };
+  const timeout=setTimeout(complete,230);
+  fade.finished.then(complete,complete);
 }
-
-// A tap must start and finish on the backdrop. Scrolling or dragging from
-// inside the sheet, or tapping its padding, must not dismiss it.
-function outside(e){
-  const box=dialog.getBoundingClientRect();
-  return e.target===dialog&&(e.clientX<box.left||e.clientX>=box.right||e.clientY<box.top||e.clientY>=box.bottom);
-}
-let press;
-dialog.addEventListener('pointerdown',e=>{
-  press=e.isPrimary&&e.button===0&&outside(e)?{x:e.clientX,y:e.clientY}:null;
-});
-dialog.addEventListener('pointercancel',()=>{press=null});
-dialog.addEventListener('pointermove',e=>{
-  if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10)press=null;
-});
-dialog.addEventListener('click',e=>{
-  const dismiss=press&&outside(e)&&Math.hypot(e.clientX-press.x,e.clientY-press.y)<=10;
-  press=null;
-  if(dismiss){e.preventDefault();e.stopPropagation();back()}
-});
-dialog.addEventListener('cancel',e=>{e.preventDefault();back()});
+dialog.addEventListener('cancel',e=>{e.preventDefault();if(showing())back()});
 function errors(e){
-  if(!dialog.open){notice(e.message);return}
+  if(!showing()){notice(e.message);return}
   txt('message',e.message);
   by('message').scrollIntoView({block:'nearest'});
 }
 async function copyAccess(btn,value,label){
   try{await navigator.clipboard.writeText(value);btn.textContent='已复制'+label}
   catch{
-    if(!dialog.open||!content.contains(btn))return;
+    if(!showing()||!content.contains(btn))return;
     drill(()=>open(label,'<p class="intro">长按复制</p><input aria-label="授权" type="text" readonly>'+action('back','返回','secondary')));
     const field=content.querySelector('input');field.value=value;field.select();
   }
@@ -134,7 +171,7 @@ function view(h,fresh=false,asCommunity=!!h.community||h===demo){
   home=h;mode=prev.mode||'deals';scope=prev.scope||0;picks=prev.picks||{};
   selected=picks[mode]?.selected||null;expanded=!!picks[mode]?.expanded;
   by('period').value=prev.period||'3';by('range').value=overview?'all':prev.range||'near';by('sort').value=prev.sort||'recent';
-  close();draw();window.scrollTo(0,0);
+  close({immediate:true});draw();window.scrollTo(0,0);
 }
 
 function showRow(r,i,deal,cases=false){
@@ -342,14 +379,17 @@ function inspect(r){
 function pageDetail(step){
   const current=rows.indexOf(selected);
   if(current<0||!rows[current+step])return;
+  const before=panel.offsetHeight;
   inspect(rows[current+step]);
-  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  resizeSheet(before);
+  if(!reduceMotion.matches){
     content.querySelector('.detail-price').animate([
       {opacity:.45,transform:'translateX('+step*14+'px)'},{opacity:1,transform:'translateX(0)'}
     ],{duration:180,easing:'ease-out'});
   }
   const control=content.querySelector('[data-action="'+(step>0?'next':'previous')+'"]');
   (control?.disabled?content.querySelector('.pager button:enabled'):control)?.focus({preventScroll:true});
+  return true;
 }
 dialog.addEventListener('keydown',e=>{
   if(dialog.dataset.page!=='detail'||e.altKey||e.metaKey||e.ctrlKey)return;
@@ -383,13 +423,15 @@ function detail(r,deal){
   ])+(r.source?action('back','返回成交案例','secondary'):pager||action('close','返回行情','secondary')),r.source?'caseDetail':'detail');
 }
 function input(name,label,placeholder='',keyboard='',required=false,full=false,symbol='',suffix='',values=draft){
-  return `<label class="field ${full?'full':''}"><span>${label}</span>
-    <span class="control">${symbol?icon(symbol):''}<input name="${name}" value="${esc(values[name])}" placeholder="${esc(placeholder)}" maxlength="${full?120:24}" ${keyboard?'inputmode="'+keyboard+'"':''} ${required?'required':''}>${suffix?'<span>'+suffix+'</span>':''}</span></label>`;
+  const clear=['address','area'].includes(name)?`<button type="button" class="erase" data-action="erase" aria-label="清空${label}">${icon('close')}</button>`:'';
+  const hint=name==='city'||name==='area'?'next':name==='address'?'search':'done';
+  return `<div class="field ${full?'full':''}"><label for="field-${name}">${label}</label>
+    <span class="control">${symbol?icon(symbol):''}<input name="${name}" id="field-${name}" enterkeyhint="${hint}" value="${esc(values[name])}" placeholder="${esc(placeholder)}" maxlength="${full?120:24}" ${keyboard?'inputmode="'+keyboard+'"':''} ${required?'required':''}>${clear}${suffix?'<span>'+suffix+'</span>':''}</span></div>`;
 }
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
 function renderMatches(){
   const form=by('query');
-  if(!dialog.open||!form||form.dataset.mode!=='community')return;
+  if(!showing()||!form||form.dataset.mode!=='community')return;
   const city=form.elements.city.value,term=form.elements.address.value;
   const matches=matchesFor(homes,city,term);
   const hit=reusable(matches,today());
@@ -422,14 +464,13 @@ function buildingQuery(){
     <button class="primary" type="submit">${icon('search')}<span id="buildingSubmit">查看楼盘行情</span></button>
   </form>`,'query');
   const form=by('query');
-  form.elements.address.enterKeyHint='search';
   form.addEventListener('input',()=>{
     communityDraft=Object.fromEntries(new FormData(form));
     clearFieldError(form);txt('message','');renderMatches();
   });
   renderMatches();
 }
-function query(){
+function query(expandedFields=false){
   draft.city??='福州市';
   const auction=draft.kind==='法拍房报告评估';
   open('查房产',`<form id="query" data-mode="property" autocomplete="off" novalidate>
@@ -442,7 +483,7 @@ function query(){
       ${input('area','建筑面积','输入面积','decimal',true,false,'','㎡')}
       ${input('address','详细地址','区县、楼盘、楼栋及房号','',true,true)}
     </div>
-    <details><summary>楼栋、楼层及户型<small>选填</small>${icon('chevron')}</summary>
+    <details ${expandedFields?'open':''}><summary>楼栋、楼层及户型<small>选填</small>${icon('chevron')}</summary>
       <div class="inputs">
         ${input('building','楼栋','如 3 号楼')+input('unit','单元','如 1 单元')+input('floor','所在楼层','','numeric')+input('totalFloor','总楼层','','numeric')+input('room','房号')+input('rooms','居室数','','numeric')+input('halls','厅室数','','numeric')+input('toilets','卫生间数','','numeric')}
       </div>
@@ -470,14 +511,14 @@ function query(){
     txt('message','');updateExtras();
   });
 }
-function startProperty(){
+function startProperty(expandedFields=false){
   if(autoFilled||!draft.address&&!draft.area){
     const typed=by('query')?.dataset.mode==='community'&&communityDraft.address?.trim();
     if(typed){draft={...draft,city:communityDraft.city,address:typed};autoFilled=true}
     else if(overview&&!home.example){draft={...draft,city:home.city,address:home.name};autoFilled=true}
     else if(autoFilled){draft={};autoFilled=false}
   }
-  query();
+  query(expandedFields);
 }
 function clearFieldError(form){
   const field=form.querySelector('[aria-invalid]');
@@ -500,26 +541,50 @@ function fieldError(form,e){
 }
 // A phone keyboard can shorten the visual viewport without resizing the page.
 function alignForm(){
-  if(!dialog.open||!['query','records'].includes(dialog.dataset.page))return;
+  if(!showing()||!['query','records'].includes(dialog.dataset.page))return;
   const viewport=window.visualViewport;
-  const keyboard=viewport&&viewport.scale===1&&innerHeight-viewport.height>100&&innerWidth<620;
-  dialog.style.bottom=keyboard?Math.max(0,innerHeight-viewport.height-viewport.offsetTop)+'px':'';
-  dialog.style.maxHeight=keyboard?Math.floor(viewport.height*.97)+'px':'';
+  const keyboard=viewport&&Math.abs(viewport.scale-1)<.01&&innerHeight-viewport.height>90&&innerWidth<620;
+  const bottomInset=keyboard?Math.max(0,dialog.clientHeight-viewport.height-viewport.offsetTop):0;
+  panel.style.bottom=keyboard?bottomInset+'px':'';
+  panel.style.maxHeight=keyboard?Math.floor(viewport.height-Math.min(44,viewport.height*.1))+'px':'';
   const field=document.activeElement?.closest('#query .field');
   if(!field)return;
   const box=field.getBoundingClientRect();
   const top=$('.modal-header').getBoundingClientRect().bottom+8;
-  const bottom=dialog.getBoundingClientRect().bottom-12;
-  if(box.bottom>bottom)dialog.scrollTop+=box.bottom-bottom;
-  else if(box.top<top)dialog.scrollTop-=top-box.top;
+  const bottom=panel.getBoundingClientRect().bottom-12;
+  if(box.bottom>bottom)panel.scrollTop+=box.bottom-bottom;
+  else if(box.top<top)panel.scrollTop-=top-box.top;
 }
-dialog.addEventListener('focusin',()=>requestAnimationFrame(alignForm));
-dialog.addEventListener('close',()=>{
-  dialog.style.bottom='';dialog.style.maxHeight='';
+dialog.addEventListener('focusin',e=>{
+  if(e.target.matches('input'))resizeAnimation?.cancel();
+  requestAnimationFrame(alignForm);
+});
+// On WebKit a canceled pointerdown can drop the entire touch click.
+panel.addEventListener('mousedown',e=>{
+  if(e.target.closest('.erase'))e.preventDefault();
+});
+panel.addEventListener('keydown',e=>{
+  const input=e.target;
+  if(e.key!=='Enter'||e.isComposing||e.keyCode===229||!input.matches('#query input'))return;
+  if(input.enterKeyHint==='next'){
+    e.preventDefault();
+    const form=input.form;
+    const next=input.name==='city'&&form.elements.area?form.elements.area:form.elements.address;
+    next.focus({preventScroll:true});
+  }else if(input.enterKeyHint==='done'){
+    e.preventDefault();input.blur();
+  }
+});
+panel.addEventListener('click',e=>{
+  if(e.target.closest('button,input,label,a,select,summary'))return;
+  const field=e.target.closest('.control')?.querySelector('input');
+  if(field)field.focus({preventScroll:true});
+  else if(document.activeElement?.matches('input'))
+    document.activeElement.blur();
 });
 window.visualViewport?.addEventListener('resize',alignForm);
 window.visualViewport?.addEventListener('scroll',()=>{
-  if(dialog.style.bottom)alignForm();
+  if(panel.style.bottom)alignForm();
 });
 function example(kind='report'){
   const isReport=kind==='report';
@@ -570,14 +635,14 @@ function history(switching=false){
         ${h===home?'<small>当前</small>':icon('chevron')}
       </button>`).join('')}
     </div>`,'records');
-  by('findHome').addEventListener('input',()=>{dialog.scrollTop=0;renderRecords()});
+  by('findHome').addEventListener('input',()=>{panel.scrollTop=0;renderRecords()});
   by('findHome').addEventListener('keydown',e=>{
     if(e.key==='Enter'&&!e.isComposing)e.currentTarget.blur();
   });
   renderRecords();
 }
 function renderRecords(){
-  if(!dialog.open||dialog.dataset.page!=='records')return;
+  if(!showing()||dialog.dataset.page!=='records')return;
   const field=by('findHome');
   field.parentElement.hidden=homes.length<4;
   const key=s=>String(s).normalize('NFKC').toLowerCase().replace(/\s/g,'');
@@ -673,8 +738,8 @@ async function refresh(h,first=false){
   if(h!==home)return;
   draw();
   if(h.ready&&!h.report)await loadReport(h);
-  if(home===h&&dialog.open&&dialog.dataset.page==='report')showReport();
-  if(home===h&&dialog.open&&dialog.dataset.page==='valuation')showValuation();
+  if(home===h&&showing()&&dialog.dataset.page==='report')showReport();
+  if(home===h&&showing()&&dialog.dataset.page==='valuation')showValuation();
   if(h.pending&&home===h)pollTimer=setTimeout(()=>refresh(h).catch(errors),4000);
 }
 async function sync(){
@@ -693,11 +758,11 @@ async function sync(){
   // A phone may already be typing while the history request is in flight.
   // Only refresh the underlying prices. Keep the active form and its values.
   const canResume=()=>version===viewVersion&&!window.history.state?.housingHome&&home===demo&&
-    !(dialog.dataset.page==='records'&&dialog.open);
+    !(dialog.dataset.page==='records'&&showing());
   if(!canResume())return;
   const latest=homes[0];
   if(!latest){
-    if(!dialog.open&&!openedDirectly)buildingQuery();
+    if(!dialog.open&&!openedDirectly&&!window.history.state?.queryDismissed)buildingQuery();
     return;
   }
   // Never reopen a failed result or silently substitute an older property.
@@ -716,12 +781,14 @@ function abandon(){
 document.addEventListener('submit',async e=>{
   e.preventDefault();
   const form=e.target;
-  if(!dialog.open||form!==by('query')||dialog.dataset.page!=='query')return;
+  if(!showing()||form!==by('query')||dialog.dataset.page!=='query')return;
   const b=form.querySelector('button[type=submit]');
   if(b.disabled)return;
   const formValues=Object.fromEntries(new FormData(form));
   const building=form.dataset.mode==='community';
+  const unchanged=()=>JSON.stringify(formValues)===JSON.stringify(Object.fromEntries(new FormData(form)));
   b.disabled=true;
+  b.setAttribute('aria-busy','true');
   txt('message','');
   const label=b.querySelector('span');
   label.textContent='正在提交查询';
@@ -730,8 +797,8 @@ document.addEventListener('submit',async e=>{
     else draft=formValues;
     const h=building?normalizeCommunity(formValues):normalizeHome(formValues);
     if(building||!authorized())await opening;
-    if(!dialog.open||!content.contains(form))return;
-    if(JSON.stringify(formValues)!==JSON.stringify(Object.fromEntries(new FormData(form))))return;
+    if(!showing()||!content.contains(form))return;
+    if(!unchanged())return;
     if(!authorized())throw Error('请从专属链接或分享链接打开查询');
     if(building){
       const matches=matchesFor(homes,h.city,h.address);
@@ -750,8 +817,10 @@ document.addEventListener('submit',async e=>{
     const row=updateRecord(job);
     renderMatches();
     online=true;
-    if(!dialog.open||!content.contains(form)){
-      if(!dialog.open)notice('已提交，可在查询记录中查看');
+    if(!showing()||!content.contains(form)||!unchanged()){
+      if(!showing())notice('已提交，可在查询记录中查看');
+      else if(content.contains(form))txt('message','上一笔已提交，可在查询记录中查看。');
+      if(dialog.dataset.page==='records')renderRecords();
       return;
     }
     view(row,true);
@@ -759,19 +828,22 @@ document.addEventListener('submit',async e=>{
     else {draft={city:h.city};autoFilled=false}
     await refresh(row,true);
   }catch(e){
-    if(dialog.open&&!content.contains(form))notice(e.message);
-    else if(!dialog.open||!e.field||!fieldError(form,e))errors(e);
+    if(showing()&&!content.contains(form))notice(e.message);
+    else if(!showing()||!e.field||!fieldError(form,e))errors(e);
   }finally{
     b.disabled=false;
+    b.removeAttribute('aria-busy');
     label.textContent=building?'查看楼盘行情':'查价并生成报告';
     if(building)renderMatches();
   }
 });
 document.addEventListener('click',async e=>{
   const btn=e.target.closest('button[data-action]');if(!btn)return;
+  if(btn.disabled||dialog.hasAttribute('data-closing'))return;
   const act=btn.dataset.action,index=Number(btn.dataset.id);
+  const lock=['confirmCases','share','ownerLink','revokeNow','reconnect','refresh','loadPdf','newGuest'].includes(act);
   try{
-    if(['confirmCases','share','revokeNow','reconnect','refresh','loadPdf','newGuest'].includes(act))btn.disabled=true;
+    if(lock){btn.disabled=true;btn.setAttribute('aria-busy','true')}
     switch(act){
       case 'home':{
         const pending=home.pending;
@@ -781,11 +853,22 @@ document.addEventListener('click',async e=>{
       }
       case 'close':close();break;
       case 'back':back();break;
+      case 'erase':{
+        const input=btn.closest('.control').querySelector('input');
+        input.value='';input.focus({preventScroll:true});
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        break;
+      }
       case 'switchQuery':{
         if(btn.getAttribute('aria-pressed')==='true'||by('query')?.querySelector('[type=submit]')?.disabled)break;
-        if(btn.dataset.mode==='community')buildingQuery();
-        else startProperty();
-        dialog.scrollTop=0;
+        const before=panel.getBoundingClientRect().height;
+        if(btn.dataset.mode==='community'){
+          const expanded=by('query').querySelector('details')?.open;
+          buildingQuery();
+          if(expanded)by('query').dataset.extras='open';
+        }else startProperty(by('query').dataset.extras==='open');
+        panel.scrollTop=0;
+        resizeSheet(before);
         break;
       }
       case 'example':
@@ -822,7 +905,7 @@ document.addEventListener('click',async e=>{
       case 'confirmCases':{
         const h=home;const r=await rpc('cases',{id:h.id});
         h.cases=unpackCases(r.cases);h.omittedCases=r.cases.length-h.cases.length;
-        draw();if(h===home&&dialog.open&&content.contains(btn))showCases();break;
+        draw();if(h===home&&showing()&&content.contains(btn))showCases();break;
       }
       case 'demo':view(demo);break;
       case 'report':showReport();break;
@@ -841,7 +924,7 @@ document.addEventListener('click',async e=>{
         view(target,true,true);await refresh(target,true);break;
       }
       case 'search':drill(()=>history(true));break;
-      case 'clearSearch':by('findHome').value='';dialog.scrollTop=0;renderRecords();by('findHome').focus();break;
+      case 'clearSearch':by('findHome').value='';panel.scrollTop=0;renderRecords();by('findHome').focus();break;
       case 'history':drill(()=>history(false));break;
       case 'sampleReport':view(reportExample);break;
       case 'select':{
@@ -852,7 +935,7 @@ document.addEventListener('click',async e=>{
       case 'refresh':await refresh(home);break;
       case 'loadPdf':{
         const h=home;await loadReport(h);
-        if(home===h&&dialog.open&&dialog.dataset.page==='report')showReport();
+        if(home===h&&showing()&&dialog.dataset.page==='report')showReport();
         break;
       }
       case 'settings':settings();break;
@@ -867,9 +950,12 @@ document.addEventListener('click',async e=>{
         await copyAccess(btn,directEntry+code,'分享链接');break;
       }
       case 'revoke':drill(()=>open('停用分享链接','<p class="intro">所有使用这条链接的设备将停止访问，共享查询记录将清除。</p>'+action('revokeNow','确认停用')+action('back','取消','plain')));break;
-      case 'revokeNow':await rpc('revoke');selected=null;close();notice('已停用分享授权');break;
+      case 'revokeNow':await rpc('revoke');selected=null;if(content.contains(btn))close();notice('已停用分享授权');break;
     }
-  }catch(e){errors(e)}finally{btn.disabled=false}
+  }catch(e){
+    if(!lock||showing()&&content.contains(btn))errors(e);
+    else notice(e.message);
+  }finally{if(lock){btn.disabled=false;btn.removeAttribute('aria-busy')}}
 });
 function resetFilter(){drawMarket()}
 for(const id of ['range','period'])by(id).onchange=resetFilter;
@@ -886,10 +972,10 @@ window.addEventListener('hashchange',()=>{
 });
 draw();
 const openedDirectly=location.hash.startsWith('#access=')||
-  (location.pathname.endsWith('/query.html')&&!window.history.state?.housingHome);
+  (location.pathname.endsWith('/query.html')&&!window.history.state?.housingHome&&!window.history.state?.queryDismissed);
 if(openedDirectly)buildingQuery();
 opening=init().then(()=>authorized()&&sync()).catch(e=>{
   draw();
-  if(authorized()&&!openedDirectly&&!window.history.state?.housingHome&&!dialog.open&&!e.message.includes('链接已失效'))buildingQuery();
+  if(authorized()&&!openedDirectly&&!window.history.state?.housingHome&&!window.history.state?.queryDismissed&&!dialog.open&&!e.message.includes('链接已失效'))buildingQuery();
   errors(e);
 });

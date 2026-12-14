@@ -120,6 +120,8 @@
     </div></div>
   </main>
   <dialog id="sheet" aria-labelledby="heading">
+    <div id="shade" aria-hidden="true"></div>
+    <div id="panel">
     <div class="row modal-header">
       <button data-action="back" aria-label="返回上一步" hidden><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <h2 id="heading" tabindex="-1"></h2>
@@ -132,6 +134,7 @@
     </div>
     <div id="content"></div>
     <div role="alert" id="message"></div>
+    </div>
   </dialog>
   <output id="status" role="status" hidden></output>
   <script type="module" src="app.js"></script>
