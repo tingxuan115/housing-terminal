@@ -145,8 +145,11 @@ async function sync(){
   online=true;draw();
   const list=await rpc('history');
   for(const r of [...list.records].reverse())updateRecord(r);
-  if(homes.length){view(homes[0]);await refresh(home,true)}
-  else{draw();query()}
+  // A phone may already be typing while the history request is in flight.
+  // Only refresh the underlying prices. Keep the active form and its values.
+  if(home.id)return;
+  if(homes.length){home=homes[0];draw();await refresh(home,true)}
+  else if(!dialog.open&&!location.pathname.endsWith('/query.html'))query();
 }
 function abandon(){
   clearTimeout(pollTimer);
