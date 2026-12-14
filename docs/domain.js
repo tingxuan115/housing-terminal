@@ -37,6 +37,20 @@ export function normalizeHome(raw){
   validateHome(h); h.area=Number(h.area);
   return h;
 }
+// The reference area belongs to the report request, not to a real property.
+export const communityArea=100;
+export function normalizeCommunity(raw){
+  if(!String(raw?.address??'').trim())invalid('address','请填写楼盘名称');
+  const {city,address}=normalizeHome({city:raw?.city,address:raw?.address,
+    kind:'二手房报告评估',area:communityArea});
+  const name=address.slice(city.length);
+  if(name.length<2||!/[^0-9\s\p{P}\p{S}]/u.test(name))invalid('address','请填写楼盘名称');
+  return {city,address,community:true};
+}
+export function communityReport(raw,identifier){
+  const {city,address}=normalizeCommunity(raw);
+  return requestPlan({city,address,kind:'二手房报告评估',area:communityArea},identifier).report;
+}
 // Data contracts only. The public client never holds a token or calls a billing endpoint.
 export function requestPlan(h,identifier){
   validateHome(h);

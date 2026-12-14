@@ -1,4 +1,5 @@
-import {comparables,median,normalizeHome,parseReport,parseValuation} from './domain.js';
+import {comparables,median,normalizeHome,normalizeCommunity,communityArea,parseReport,parseValuation} from './domain.js';
+import {matchesFor,reusable,monthlySales,ambiguous} from '../src/community.js';
 import {init,rpc,disconnect,isOwner,authorized,readPdf,saveSummary,restoreSummaries} from './connection.js';
 import {unpackCases} from './cases.js';
 import {sample} from './sample.js';
@@ -19,7 +20,9 @@ const demo=sample(),homes=[];
 const directEntry='https://tingxuan115.github.io/housing-terminal/query.html#access=';
 let home=demo,scope=0,mode='deals',expanded=false,rows=[],online=false,toastTimer,draft={},pollTimer,selected=null;
 // Keep each property's view in memory only; never cache inputs or attach them to a URL.
-const views=new WeakMap();
+const views=new WeakMap(),overviewViews=new WeakMap();
+let overview=true,communityDraft={city:'福州市'},opening,autoFilled=false;
+const sameLabel=()=>overview?'同楼盘':'同小区';
 let picks={},historyLoading=false,viewVersion=0;
 function notice(s){clearTimeout(toastTimer);txt('status',s);by('status').hidden=false;toastTimer=setTimeout(()=>by('status').hidden=true,4300)}
 const trail=[];
@@ -28,6 +31,12 @@ function setHeading(title,tag){
   dialog.dataset.page=tag;
   dialog.querySelector('[data-action="back"]').hidden=trail.length===0;
   dialog.querySelector('[data-action="example"]').hidden=tag!=='query';
+  const small=title==='查楼盘';
+  by('lookupMode').hidden=tag!=='query';
+  if(tag==='query'){
+    for(const b of by('lookupMode').children)b.setAttribute('aria-pressed',(b.dataset.mode==='community')===small);
+    dialog.querySelector('[data-action="example"]').textContent=small?'查看示例':'填入示例';
+  }
   dialog.style.bottom='';dialog.style.maxHeight='';
 }
 function open(title,body,tag=''){
@@ -58,6 +67,7 @@ function back(){
   if(frame.tag==='report')showReport();
   if(frame.tag==='valuation')showValuation();
   if(frame.tag==='records')renderRecords();
+  if(frame.tag==='query')renderMatches();
   const target=frame.focus;
   (target?.isConnected&&dialog.contains(target)&&!target.matches('input')&&!target.hidden?target:by('heading')).focus({preventScroll:true});
   dialog.scrollTop=frame.scroll;
@@ -107,7 +117,7 @@ async function copyAccess(btn,value,label){
     const field=content.querySelector('input');field.value=value;field.select();
   }
 }
-function view(h,fresh=false){
+function view(h,fresh=false,asCommunity=!!h.community||h===demo){
   clearTimeout(pollTimer);
   viewVersion++;
   // Remember only an explicit return home for this browser entry, including a reload.
@@ -117,12 +127,13 @@ function view(h,fresh=false){
   }
   if(home.report){
     picks[mode]={selected,expanded};
-    views.set(home,{mode,scope,picks,period:by('period').value,range:by('range').value,sort:by('sort').value});
+    (overview?overviewViews:views).set(home,{mode,scope,picks,period:by('period').value,range:by('range').value,sort:by('sort').value});
   }
-  const prev=(!fresh&&views.get(h))||{};
+  overview=asCommunity;
+  const prev=(!fresh&&(overview?overviewViews:views).get(h))||{};
   home=h;mode=prev.mode||'deals';scope=prev.scope||0;picks=prev.picks||{};
   selected=picks[mode]?.selected||null;expanded=!!picks[mode]?.expanded;
-  by('period').value=prev.period||'3';by('range').value=prev.range||'near';by('sort').value=prev.sort||'recent';
+  by('period').value=prev.period||'3';by('range').value=overview?'all':prev.range||'near';by('sort').value=prev.sort||'recent';
   close();draw();window.scrollTo(0,0);
 }
 
@@ -168,7 +179,8 @@ function drawList(){
   }
   sort.options[0].textContent=deal?'最新成交':'在售最短';
   sort.parentElement.hidden=pool[mode].length<2;
-  rows=ordered(pool[mode],sort.value,home.area);
+  sort.options[3].textContent=overview?'面积从小到大':'面积最接近';
+  rows=ordered(pool[mode],sort.value,overview?0:home.area);
   if(!rows.includes(selected))selected=null;
   if(selected&&rows.indexOf(selected)>=rowLimit())expanded=true;
   const count=rowLimit();
@@ -203,7 +215,7 @@ function switchScope(i){
       '同地段对比需要至少两个小区的报告，且城市、城区、商圈和报告日期一致。';
     open('同地段对比',`<div class="scope-note">${icon('pin')}<strong>${esc([home.city,home.district,home.zone].filter(Boolean).join(' · '))}</strong></div>
       <p class="intro">${reason}</p>`+
-      (possible?action('widenZone','查看同地段全部样本'):action('close','返回同小区','secondary')));
+      (possible?action('widenZone','查看同地段全部样本'):action('close','返回'+sameLabel(),'secondary')));
     return;
   }
   scope=i;drawMarket();
@@ -220,21 +232,24 @@ function drawMarket(){
     const working=h.pending||reading.has(h.id);
     const state=reading.has(h.id)?'正在读取报告':h.reportState||'暂未取得报告';
     const pct=state.match(/(\d+)%/);
-    let title=working?'正在获取房价数据':'暂无可比房源数据';
+    let title=working?(overview?'正在查楼盘行情':'正在获取房价数据'):(overview?'暂无楼盘行情':'暂无可比房源数据');
     let note='房屋价值分析报告 · '+state;
     if(!working&&state==='额度不足'){
       title='报告额度不足';
-      if(h.valuation)note='已取得壳e估结果，可在下方查看。';
+      if(overview)note='已保留楼盘名称，额度开通后可从记录中重新查询。';
+      else if(h.valuation)note='已取得壳e估结果，可在下方查看。';
       else if(h.evaState==='额度不足'){
         title='查询额度不足';
         note='本次未取得估值和报告，查询记录已保留。';
       }
+    }else if(overview&&!working&&['暂不可生成','请核对房源参数'].includes(state)){
+      note='请补充区县、期数或道路门牌，再查询楼盘。';
     }
     by('waiting').innerHTML=`<div class="state-icon ${working?'busy':''}">${icon('report')}</div>
       <h3>${title}</h3><p>${esc(note)}</p>
       ${working?`<progress aria-label="报告进度" max="100" ${pct?'value="'+pct[1]+'"':''}></progress>`:
         `<div class="return-actions"><button class="secondary" data-action="home">${icon('home')}返回首页</button>
-          ${action('report','查看报告状态','plain')}</div>`}`;
+          ${overview&&h.retryReport?action('retryForm','重新填写','plain'):action('report','查看报告状态','plain')}</div>`}`;
     return;
   }
   by('waiting').replaceChildren();
@@ -242,6 +257,7 @@ function drawMarket(){
   pools=comparables(h,homes,months,by('range').value==='near');
   pool=pools[scope];
   const deal=median(pool.deals),ask=median(pool.asks);
+  $('.switch button').textContent=sameLabel();
   for(const btn of $('.switch').children)btn.setAttribute('aria-pressed',Number(btn.dataset.id)===scope);
   $('.switch').classList.toggle('zone',!!scope);
   txt('sold',pool.deals.length+' 套');txt('listed',pool.asks.length+' 套');
@@ -255,7 +271,7 @@ function drawMarket(){
     `成交较挂牌${gap.diff>0?'高':'低'} <b>${money(Math.abs(gap.diff))}</b> 元/㎡ <strong>${gap.diff>0?'+':'−'}${gap.percent}%</strong>`):
     (scope&&!deal&&!ask?'同地段样本不足，查看对比口径':'样本不足，暂无可比价差');
   const other=pools[1-scope];
-  by('other').innerHTML=`<strong>${scope?'同小区':'同地段'}</strong>`+
+  by('other').innerHTML=`<strong>${scope?sameLabel():'同地段'}</strong>`+
     (other.deals.length||other.asks.length?
       `<span>成交 <b>${money(median(other.deals))}</b></span><span>挂牌 <b>${money(median(other.asks))}</b></span>`:
       '<span>暂无同期样本</span>')+icon('chevron');
@@ -263,23 +279,50 @@ function drawMarket(){
 }
 function draw(){
   const h=home;
-  txt('name',h.name);txt('area',money(h.area)+' ㎡');
+  txt('name',h.name);txt('area',overview?'楼盘行情':money(h.area)+' ㎡');
+  by('range').parentElement.hidden=overview;by('allSizes').hidden=!overview;
+  if(overview)by('range').value='all';
+  for(const b of $('.actions').children){
+    const active=(b.dataset.action==='community')===overview;
+    b.className=active?'primary':'secondary';
+    b.setAttribute('aria-pressed',active);
+  }
   $('.property').classList.toggle('long',h.name.length>6);
   txt('location',[h.city.replace(/市$/,''),h.district,h.zone].filter(Boolean).join(' · '));
+  const checkName=overview&&h.community&&h.report&&!matchesFor([h],h.city,h.input.address).some(r=>r.exact);
+  by('lookupName').hidden=!checkName;
+  if(checkName)txt('lookupName','查询名称为「'+h.input.address.slice(h.city.length)+'」，以下为贝壳匹配的「'+h.name+'」。');
   by('source').innerHTML=`<span>${h.official?'官方示例':h.example?'示例数据':(h.report?'贝壳报告':'查询日期')}</span>${esc(h.date)}`;
   by('connect').hidden=!(online&&isOwner());
   drawMarket();
+  $('[data-action="valuation"]').hidden=overview;
+  $('[data-action="cases"]').hidden=overview||h.official;
+  $('[data-action="months"]').hidden=!overview||!h.report;
+  $('.services').classList.toggle('overview',overview);
+  if(overview&&h.report){
+    const count=monthlySales(h).reduce((n,r)=>n+r.count,0);
+    txt('monthHint',count?'近一年 · '+count+' 套':'暂无样本');
+  }
+  txt('reportLabel',overview?'行情来源报告':'房屋价值分析报告');
   txt('valueLabel',h.official?'报告总价值':'壳e估');
   txt('level',h.valuation?.level||'');
   txt('value',h.official?money(h.price)+' 万元':h.valuation?h.valuation.price.toFixed(2)+' 万元':h.evaState||'待查询');
   txt('report',h.report?'查看摘要':h.reportState||'待查询');
   txt('attribution',h.official?'贝壳官方示例报告 · '+h.date:h.example?'福州示例 · 模拟数据':h.report?'来源于贝壳房屋价值分析报告 · 挂牌截至 '+h.date:'贝壳开放平台');
-  txt('caseAction',h.official?'切换示例':h.cases?'查看补查结果':'补查成交案例');
+  txt('caseAction',h.cases?'查看补查结果':h.caseBlocked?'查看状态':'补查成交案例');
+}
+function showMonths(){
+  const h=home,months=monthlySales(h);
+  open('楼盘月度成交',`<h3>${esc(h.name)}</h3><p class="intro">截至 ${h.date} 近一年 · 全部面积</p>`+
+    (months.length?`<div class="months"><div><span>成交月份</span><span>样本</span><span>中位价（元/㎡）</span></div>`+
+      months.map(r=>`<div><span>${r.month}</span><span>${r.count} 套</span><b>${money(r.unit)}</b></div>`).join('')+
+      '</div><p class="intro">仅列出报告中有成交明细的月份。</p>':'<div class="empty">报告中暂无成交明细</div>')+
+    action('close','返回行情','secondary'),'months');
 }
 function method(){
   const h=home,near=by('range').value==='near';
   open('单价对比口径',items([
-    ['比较范围',scope?'同地段 · '+(h.zone||'同商圈'):'同小区 · '+h.name],
+    ['比较范围',scope?'同地段 · '+(h.zone||'同商圈'):sameLabel()+' · '+h.name],
     ['建筑面积',near?money(h.area*.8)+' – '+money(h.area*1.2)+' ㎡（±20%）':'全部面积'],
     ['成交时间','截至 '+h.date+' 近 '+by('period').value+' 个月'],
     ['挂牌时间',h.date+' 在售'],
@@ -320,7 +363,7 @@ function detail(r,deal){
   let comparison='';
   if(group?.length>1&&group.includes(r)){
     const diff=r.unit-median(group);
-    const ref=(scope?'同地段':'同小区')+label+'中位价';
+    const ref=(scope?'同地段':sameLabel())+label+'中位价';
     comparison=diff?'比'+ref+(diff>0?'高 ':'低 ')+money(Math.abs(diff))+' 元/㎡':'与'+ref+'持平';
   }
   const index=rows.indexOf(r);
@@ -339,14 +382,57 @@ function detail(r,deal){
     ['来源',home.official?'贝壳示例报告 · 第 '+r.page+' 页':home.example?'示例数据':r.source||'贝壳报告 · 第 '+r.page+' 页']
   ])+(r.source?action('back','返回成交案例','secondary'):pager||action('close','返回行情','secondary')),r.source?'caseDetail':'detail');
 }
-function input(name,label,placeholder='',keyboard='',required=false,full=false,symbol='',suffix=''){
+function input(name,label,placeholder='',keyboard='',required=false,full=false,symbol='',suffix='',values=draft){
   return `<label class="field ${full?'full':''}"><span>${label}</span>
-    <span class="control">${symbol?icon(symbol):''}<input name="${name}" value="${esc(draft[name])}" placeholder="${esc(placeholder)}" maxlength="${full?120:24}" ${keyboard?'inputmode="'+keyboard+'"':''} ${required?'required':''}>${suffix?'<span>'+suffix+'</span>':''}</span></label>`;
+    <span class="control">${symbol?icon(symbol):''}<input name="${name}" value="${esc(values[name])}" placeholder="${esc(placeholder)}" maxlength="${full?120:24}" ${keyboard?'inputmode="'+keyboard+'"':''} ${required?'required':''}>${suffix?'<span>'+suffix+'</span>':''}</span></label>`;
+}
+const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
+function renderMatches(){
+  const form=by('query');
+  if(!dialog.open||!form||form.dataset.mode!=='community')return;
+  const city=form.elements.city.value,term=form.elements.address.value;
+  const matches=matchesFor(homes,city,term);
+  const hit=reusable(matches,today());
+  const multiple=ambiguous(matches);
+  const menu=by('recentBuildings');
+  menu.hidden=!matches.length;
+  menu.innerHTML=matches.length?`<div class="recent-title">${term?'匹配的记录':'最近查询'}<small>查看已有记录</small></div>`+
+    matches.slice(0,3).map(({h})=>`<button type="button" data-action="openBuilding" data-id="${esc(h.id)}">
+      ${icon('history')}<strong>${esc(h.name)}</strong><small>${esc(h.district||'')}</small>
+      <time>${h.pending?'生成中':esc(h.date)}</time>${icon('chevron')}</button>`).join(''):'';
+  by('reportCost').hidden=!!hit||multiple;
+  by('reuseNote').hidden=!hit;
+  by('districtNote').hidden=!multiple;
+  if(!form.querySelector('[type=submit]').disabled)
+    by('buildingSubmit').textContent=multiple?'补充区县':hit?'查看今日记录':'查看楼盘行情';
+}
+function buildingQuery(){
+  open('查楼盘',`<form id="query" data-mode="community" autocomplete="off" novalidate>
+    <div class="inputs building-fields">
+      ${input('city','城市','城市','',true,false,'pin','',communityDraft)}
+      ${input('address','楼盘名称','输入楼盘名，如中庚城','',true,true,'','',communityDraft)}
+    </div>
+    <div id="recentBuildings" hidden></div>
+    <div class="charges building-cost" id="reportCost">
+      <div class="charge">${icon('report')}成交与挂牌行情<small>最多 1 份报告</small></div>
+      <p>参考面积 ${communityArea} ㎡，展示报告内各面积段的样本。</p>
+    </div>
+    <div id="districtNote" class="intro" hidden>同名楼盘分属不同区县，请选择记录或在楼盘名前加区县。</div>
+    <div id="reuseNote" class="charges" hidden><div class="charge">${icon('history')}今日已有记录<small>不重复申请</small></div></div>
+    <button class="primary" type="submit">${icon('search')}<span id="buildingSubmit">查看楼盘行情</span></button>
+  </form>`,'query');
+  const form=by('query');
+  form.elements.address.enterKeyHint='search';
+  form.addEventListener('input',()=>{
+    communityDraft=Object.fromEntries(new FormData(form));
+    clearFieldError(form);txt('message','');renderMatches();
+  });
+  renderMatches();
 }
 function query(){
   draft.city??='福州市';
   const auction=draft.kind==='法拍房报告评估';
-  open('查询房源',`<form id="query" autocomplete="off" novalidate>
+  open('查房产',`<form id="query" data-mode="property" autocomplete="off" novalidate>
     <fieldset class="kinds" aria-label="报告类型">
       <label><input type="radio" name="kind" value="二手房报告评估" ${auction?'':'checked'}><span>${icon('home')}二手房</span></label>
       <label><input type="radio" name="kind" value="法拍房报告评估" ${auction?'checked':''}><span>${icon('auction')}法拍房</span></label>
@@ -354,7 +440,7 @@ function query(){
     <div class="inputs">
       ${input('city','城市','输入城市','',true,false,'pin')}
       ${input('area','建筑面积','输入面积','decimal',true,false,'','㎡')}
-      ${input('address','详细地址','区县、小区、楼栋及房号','',true,true)}
+      ${input('address','详细地址','区县、楼盘、楼栋及房号','',true,true)}
     </div>
     <details><summary>楼栋、楼层及户型<small>选填</small>${icon('chevron')}</summary>
       <div class="inputs">
@@ -379,9 +465,19 @@ function query(){
   updateExtras();
   form.addEventListener('input',()=>{
     draft=Object.fromEntries(new FormData(form));
+    autoFilled=false;
     clearFieldError(form);
     txt('message','');updateExtras();
   });
+}
+function startProperty(){
+  if(autoFilled||!draft.address&&!draft.area){
+    const typed=by('query')?.dataset.mode==='community'&&communityDraft.address?.trim();
+    if(typed){draft={...draft,city:communityDraft.city,address:typed};autoFilled=true}
+    else if(overview&&!home.example){draft={...draft,city:home.city,address:home.name};autoFilled=true}
+    else if(autoFilled){draft={};autoFilled=false}
+  }
+  query();
 }
 function clearFieldError(form){
   const field=form.querySelector('[aria-invalid]');
@@ -460,17 +556,17 @@ function settings(){
   if(online&&isOwner())open('分享',action('share','复制分享链接')+action('ownerLink','复制我的专属链接','secondary')+action('revoke','停用分享链接','plain danger'));
 }
 function history(switching=false){
-  const samples=[[reportExample,'sampleReport','官方示例'],[demo,'demo','模拟数据']];
+  const samples=[[reportExample,'sampleReport','官方示例 · 房产'],[demo,'demo','模拟数据 · 楼盘']];
   open(switching?'切换房源':'查询记录',`
     <div class="record-tools">
-      <label class="control" hidden>${icon('search')}<input id="findHome" type="search" enterkeyhint="search" autocomplete="off" aria-label="搜索查询记录" placeholder="搜索小区、地址或面积"></label>
-      ${action('new','查询新房源')}
+      <label class="control" hidden>${icon('search')}<input id="findHome" type="search" enterkeyhint="search" autocomplete="off" aria-label="搜索查询记录" placeholder="搜索楼盘、地址或面积"></label>
+      ${action('community','查楼盘','secondary')+action('new','查房产')}
     </div>
     <div id="records" data-switching="${switching}"></div>
     <div class="record-examples"><h3>示例房源</h3>
       ${samples.map(([h,act,source])=>`<button data-action="${act}" ${h===home?'aria-current="true"':''}>
         <span class="symbol">${icon(h.official?'report':'home')}</span>
-        <span><strong>${h.name}</strong><small>${h.city.slice(0,-1)} · ${h.area} ㎡ · ${source}</small></span>
+          <span><strong>${h.name}</strong><small>${h.city.slice(0,-1)} · ${source}${h===demo?'':' · '+h.area+' ㎡'}</small></span>
         ${h===home?'<small>当前</small>':icon('chevron')}
       </button>`).join('')}
     </div>`,'records');
@@ -492,11 +588,11 @@ function renderRecords(){
   by('records').hidden=by('records').dataset.switching==='true'&&!historyLoading&&!homes.length;
   by('records').innerHTML=matches.map(h=>{
     const status=h.report?'已生成':h.reportState||'待查询';
-    const amount=h.report&&h.price?h.price:h.valuation?.price;
+    const amount=h.community?null:h.report&&h.price?h.price:h.valuation?.price;
     const label=h.report&&h.price?'报告总价':h.valuation?'壳e估':'';
     return `<button class="line" data-action="select" data-id="${esc(h.id)}" ${h===home?'aria-current="true"':''}>
       <span><strong>${esc(h.name)}</strong>${h===home?'<em>当前</em>':''}
-        <small>${esc(h.city)} · ${money(h.area)} ㎡ · ${esc(h.inputDate||h.date)}</small>
+        <small>${esc(h.city)} · ${h.community?'楼盘行情':'房产 '+money(h.input?.area??h.area)+' ㎡'} · ${esc(h.inputDate||h.date)}</small>
       </span>
       <span>${amount?`<b>${money(amount)} <em>万</em></b><small>${label}</small>`:`<small>${esc(status)}</small>`}</span>
     </button>`;
@@ -504,9 +600,13 @@ function renderRecords(){
 }
 function showReport(){
   const h=home;
-  open('房屋价值分析报告',`<h3>${esc(h.name)} · ${money(h.area)} ㎡</h3>`+
+  open(overview?'行情来源报告':'房屋价值分析报告',`<h3>${esc(h.name)}${overview?'':' · '+money(h.area)+' ㎡'}</h3>`+
     (h.report?'<p class="intro">以下为报告中的全部明细，未套用页面筛选条件。</p>':'')+
-    items([[h.report?'报告日期':'查询日期',h.date],['房屋总价值',h.price?money(h.price)+' 万元':null],['单位面积价值',h.unit?money(h.unit)+' 元/㎡':null],['同小区成交样本',h.report?(h.deals.length?h.deals.length+' 套':'—'):null],['报告日挂牌样本',h.report?(h.asks.length?h.asks.length+' 套':'—'):null],['报告状态',h.report?'已生成':h.reportState],['返回码',h.reportCode],['服务追踪号',h.reportTrace],['来源',h.official?'贝壳开放平台 · 官方示例':h.example?'示例数据':'贝壳开放平台']])+
+    items([[h.report?'报告日期':'查询日期',h.date],
+      ...(overview?[['报告地址',h.report?h.address:null],['查询楼盘',h.community?h.input.address:null],
+        ['申请方式',h.community?'参考面积 '+communityArea+' ㎡':!h.example?'复用房产报告':null]]:
+        [['房屋总价值',h.price?money(h.price)+' 万元':null],['单位面积价值',h.unit?money(h.unit)+' 元/㎡':null]]),
+      [overview?'同楼盘成交样本':'同小区成交样本',h.report?(h.deals.length?h.deals.length+' 套':'—'):null],['报告日挂牌样本',h.report?(h.asks.length?h.asks.length+' 套':'—'):null],['报告状态',h.report?'已生成':h.reportState],['返回码',h.reportCode],['服务追踪号',h.reportTrace],['来源',h.official?'贝壳开放平台 · 官方示例':h.example?'示例数据':'贝壳开放平台']])+
     (h.issues?.length?`<p class="intro">${esc(h.issues.join('，'))}</p>`:'')+
     (h.file?`<a class="primary" href="${esc(h.file)}" target="_blank" rel="noopener">查看 PDF 原文</a>`:'')+
     (h.pdfLink?`<a class="primary" href="${esc(h.pdfLink)}" target="_blank" rel="noopener noreferrer">${h.official?'查看官方示例 PDF':'查看贝壳报告'}</a>`:'')+
@@ -559,12 +659,12 @@ async function loadReport(h){
     const {pages,file}=await readPdf(data.pdf);h.file=file;
     try{
       const report=parseReport(pages);
-      if(Math.abs(report.area-h.input.area)>0.01)report.issues.push('报告面积与输入不同，请核对原文');
+      if(!h.community&&Math.abs(report.area-h.input.area)>0.01)report.issues.push('报告面积与输入不同，请核对原文');
       Object.assign(h,report,{file,report:true});
       void saveSummary(h.id,report);
     }catch{h.reportState='查看原文';h.issues=['未能提取价格，请查看 PDF 原文']}
   }catch{h.reportState='报告已生成，点此读取';h.issues=['报告下载中断，可重新读取原文']}
-  finally{reading.delete(h.id);if(home===h)draw()}
+  finally{reading.delete(h.id);if(home===h)draw();renderMatches()}
 }
 async function refresh(h,first=false){
   if(!h.id||h!==home)return;
@@ -588,7 +688,7 @@ async function sync(){
     }
     await restoreSummaries(prior);
   }finally{
-    historyLoading=false;renderRecords();
+    historyLoading=false;renderRecords();renderMatches();
   }
   // A phone may already be typing while the history request is in flight.
   // Only refresh the underlying prices. Keep the active form and its values.
@@ -597,20 +697,21 @@ async function sync(){
   if(!canResume())return;
   const latest=homes[0];
   if(!latest){
-    if(!dialog.open&&!openedDirectly)query();
+    if(!dialog.open&&!openedDirectly)buildingQuery();
     return;
   }
   // Never reopen a failed result or silently substitute an older property.
   // If the PDF isn't cached, verify it can supply a report before leaving home.
   if(latest.ready&&!latest.report)await loadReport(latest);
   if(!canResume()||(!latest.report&&!latest.pending))return;
-  home=latest;
+  home=latest;overview=!!latest.community;
+  by('range').value=overview?'all':'near';
   await refresh(home,true);
 }
 function abandon(){
   clearTimeout(pollTimer);
   homes.forEach(h=>{if(h.file)URL.revokeObjectURL(h.file)});
-  homes.length=0;draft={};selected=null;online=false;view(demo);
+  homes.length=0;draft={};autoFilled=false;communityDraft={city:'福州市'};selected=null;online=false;view(demo);
 }
 document.addEventListener('submit',async e=>{
   e.preventDefault();
@@ -619,27 +720,52 @@ document.addEventListener('submit',async e=>{
   const b=form.querySelector('button[type=submit]');
   if(b.disabled)return;
   const formValues=Object.fromEntries(new FormData(form));
+  const building=form.dataset.mode==='community';
   b.disabled=true;
   txt('message','');
   const label=b.querySelector('span');
   label.textContent='正在提交查询';
   try{
-    draft=formValues;
-    const h=normalizeHome(draft);
+    if(building)communityDraft=formValues;
+    else draft=formValues;
+    const h=building?normalizeCommunity(formValues):normalizeHome(formValues);
+    if(building||!authorized())await opening;
+    if(!dialog.open||!content.contains(form))return;
+    if(JSON.stringify(formValues)!==JSON.stringify(Object.fromEntries(new FormData(form))))return;
     if(!authorized())throw Error('请从专属链接或分享链接打开查询');
-    const job=await rpc('query',{home:h});
+    if(building){
+      const matches=matchesFor(homes,h.city,h.address);
+      if(ambiguous(matches)){
+        fieldError(form,{field:'address',message:'请在楼盘名前加区县'});return;
+      }
+      const found=reusable(matches,today());
+      if(found){
+        communityDraft={city:h.city};
+        view(found,true,true);
+        await refresh(found,true);
+        return;
+      }
+    }
+    const job=await rpc(building?'community':'query',{home:h});
     const row=updateRecord(job);
+    renderMatches();
     online=true;
     if(!dialog.open||!content.contains(form)){
       if(!dialog.open)notice('已提交，可在查询记录中查看');
       return;
     }
-    view(row,true);draft={city:h.city};
+    view(row,true);
+    if(building)communityDraft={city:h.city};
+    else {draft={city:h.city};autoFilled=false}
     await refresh(row,true);
   }catch(e){
     if(dialog.open&&!content.contains(form))notice(e.message);
     else if(!dialog.open||!e.field||!fieldError(form,e))errors(e);
-  }finally{b.disabled=false;label.textContent='查价并生成报告'}
+  }finally{
+    b.disabled=false;
+    label.textContent=building?'查看楼盘行情':'查价并生成报告';
+    if(building)renderMatches();
+  }
 });
 document.addEventListener('click',async e=>{
   const btn=e.target.closest('button[data-action]');if(!btn)return;
@@ -655,7 +781,18 @@ document.addEventListener('click',async e=>{
       }
       case 'close':close();break;
       case 'back':back();break;
-      case 'example':drill(()=>example());break;
+      case 'switchQuery':{
+        if(btn.getAttribute('aria-pressed')==='true'||by('query')?.querySelector('[type=submit]')?.disabled)break;
+        if(btn.dataset.mode==='community')buildingQuery();
+        else startProperty();
+        dialog.scrollTop=0;
+        break;
+      }
+      case 'example':
+        if(by('query')?.dataset.mode==='community')view(reportExample,true,true);
+        else drill(()=>example());
+        break;
+      case 'months':showMonths();break;
       case 'pickExample':{
         if(btn.getAttribute('aria-pressed')==='true')break;
         example(btn.dataset.kind);
@@ -690,8 +827,19 @@ document.addEventListener('click',async e=>{
       case 'demo':view(demo);break;
       case 'report':showReport();break;
       case 'valuation':home.official?showReport():showValuation();break;
-      case 'retryForm':draft={...home.input};drill(query);break;
-      case 'new':drill(query);break;
+      case 'retryForm':
+        if(home.community){
+          communityDraft={city:home.city,address:home.input.address.slice(home.city.length)};
+          drill(buildingQuery);
+        }else{draft={...home.input};autoFilled=false;drill(query)}
+        break;
+      case 'community':drill(buildingQuery);break;
+      case 'new':drill(startProperty);break;
+      case 'openBuilding':{
+        const target=homes.find(h=>h.id===btn.dataset.id);
+        if(!target){errors(Error('记录已更新，请重新选择'));break}
+        view(target,true,true);await refresh(target,true);break;
+      }
       case 'search':drill(()=>history(true));break;
       case 'clearSearch':by('findHome').value='';dialog.scrollTop=0;renderRecords();by('findHome').focus();break;
       case 'history':drill(()=>history(false));break;
@@ -739,9 +887,9 @@ window.addEventListener('hashchange',()=>{
 draw();
 const openedDirectly=location.hash.startsWith('#access=')||
   (location.pathname.endsWith('/query.html')&&!window.history.state?.housingHome);
-if(openedDirectly)query();
-init().then(()=>authorized()&&sync()).catch(e=>{
+if(openedDirectly)buildingQuery();
+opening=init().then(()=>authorized()&&sync()).catch(e=>{
   draw();
-  if(authorized()&&!openedDirectly&&!window.history.state?.housingHome&&!dialog.open&&!e.message.includes('链接已失效'))query();
+  if(authorized()&&!openedDirectly&&!window.history.state?.housingHome&&!dialog.open&&!e.message.includes('链接已失效'))buildingQuery();
   errors(e);
 });
