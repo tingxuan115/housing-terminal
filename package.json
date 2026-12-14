@@ -12,7 +12,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "dependencies": {
-    "pdfjs-dist": "5.7.284"
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

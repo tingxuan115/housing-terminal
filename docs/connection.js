@@ -1,6 +1,12 @@
 const enc=new TextEncoder();
 const to64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('/','_').replaceAll('+','-').replace(/=+$/,'');
-const from64=s=>Uint8Array.from(atob(s.replaceAll('_','/').replaceAll('-','+')),c=>c.charCodeAt(0));
+function from64(s){
+  const text=s.replaceAll('_','/').replaceAll('-','+');
+  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(text);
+  const decoded=atob(text),bytes=new Uint8Array(decoded.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
+  return bytes;
+}
 let key, endpoint='', id='';
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost';
 // The original site and the direct mobile entry point share one local session.
@@ -24,12 +30,10 @@ export async function pair(code){
   if(!/^(owner|guest)\.[\w-]{43}$/.test(code))throw Error('链接不完整');
   const [user,part]=code.split('.');
   const k=await crypto.subtle.importKey('raw',from64(part),'HKDF',false,['deriveKey']);
-  const previous={key,id};
   id=user;key=k;
   try{await rpc('status')}
   catch(e){
-    if(e.message.includes('链接已失效')){id=previous.id;key=previous.key}
-    else await storage('save',{id,key}).catch(()=>{});
+    if(e.message.includes('链接已失效')){id='';key=null}
     throw e;
   }
   await storage('save',{id,key}).catch(()=>{});
@@ -38,10 +42,10 @@ export async function disconnect(){key=null;id='';await storage('clear')}
 export async function init(){
   const code=new URLSearchParams(location.hash.slice(1)).get('access');
   if(code)history.replaceState(null,'',location.pathname+location.search);
+  if(code!==null)return pair(code.trim());
   const existing=await storage('get').catch(()=>null);
   if(existing){id=existing.id;key=existing.key}
-  if(code)await pair(code.trim());
-  else if(key)await rpc('status');
+  if(key)await rpc('status');
 }
 async function route(){
   if(local)return location.origin;
@@ -71,27 +75,85 @@ export async function rpc(action,params={}){
     endpoint='';
     if(reply?.status===403)throw Error('链接已失效');
     throw Error('电脑服务未连接，请稍后查看查询记录');
-  }finally{clearTimeout(timer)}
+  }finally{if(!reply?.ok)clearTimeout(timer)}
   iv[11]=1;
-  const msg=await crypto.subtle.decrypt({name:'AES-GCM',iv},cipher,await reply.arrayBuffer());
-  const obj=JSON.parse(new TextDecoder().decode(msg));
+  let obj;
+  try{
+    const msg=await crypto.subtle.decrypt({name:'AES-GCM',iv},cipher,await reply.arrayBuffer());
+    obj=JSON.parse(new TextDecoder().decode(msg));
+  }catch{throw Error('结果未完整接收，请查看查询记录')}
+  finally{clearTimeout(timer)}
   if(obj.error)throw Error(obj.error);
   return obj;
 }
+
+// The report summary is local to this browser and the current link. It can
+// only be read for IDs in a successfully authenticated history response.
+function summaries(action){
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open('housing-report-summaries',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('summaries');
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result;
+      try{
+        const tx=db.transaction('summaries','readwrite');
+        const out=action(tx.objectStore('summaries'));
+        tx.oncomplete=()=>{db.close();resolve(out?.result)};
+        tx.onabort=()=>{db.close();reject(tx.error)};
+      }catch(e){db.close();reject(e)}
+    };
+  });
+}
+async function summaryKey(recordId){
+  return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode(recordId),info:enc.encode('housing/summary/v1/'+id)},key,
+    {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+export async function saveSummary(recordId,info){
+  try{
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await summaryKey(recordId),enc.encode(JSON.stringify(info)));
+    await summaries(store=>store.put({data,iv,until:Date.now()+30*86400000},recordId));
+  }catch{/* Private browsing and full storage must not block a query. */}
+}
+export async function restoreSummaries(records){
+  const byId=new Map(records.filter(r=>r.ready).map(h=>[h.id,h]));
+  try{
+    const rows=await summaries(store=>{
+      const entries=store.openCursor();
+      entries.onsuccess=()=>{
+        const c=entries.result;
+        if(!c)return;
+        if(c.value.until<=Date.now())c.delete();
+        c.continue();
+      };
+      return store.getAllKeys();
+    });
+    await Promise.all(rows.filter(k=>byId.has(k)).map(async k=>{
+      try{
+        const item=await summaries(store=>store.get(k));
+        if(!item||item.until<=Date.now())return;
+        const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:item.iv},await summaryKey(k),item.data);
+        Object.assign(byId.get(k),JSON.parse(new TextDecoder().decode(plain)),{report:true});
+      }catch{/* Recover from the existing PDF URL on a cache miss. */}
+    }));
+  }catch{/* Summaries are optional. */}
+}
 export async function readPdf(b64){
-  const pdfLib=await import('./vendor/pdf.min.mjs');
-  pdfLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',import.meta.url).href;
   const bytes=from64(b64);
   const file=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
   try{
-    const doc=await pdfLib.getDocument({data:bytes,isEvalSupported:false,disableFontFace:true,useSystemFonts:false,isOffscreenCanvasSupported:false}).promise;
+    const pdfLib=await import('./vendor/pdf.min.mjs?v=6.5.438');
+    pdfLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs?v='+pdfLib.version,import.meta.url).href;
+    const task=pdfLib.getDocument({data:bytes,isEvalSupported:false,disableFontFace:true,useSystemFonts:false,isOffscreenCanvasSupported:false});
     const pages=[];
     try{
+      const doc=await task.promise;
       for(let i=1;i<=Math.min(doc.numPages,42);i++){
         const text=await (await doc.getPage(i)).getTextContent();
         pages.push(text.items.map(x=>x.str||'').join(''));
       }
-    }finally{await doc.destroy()}
+    }finally{await task.destroy().catch(()=>{})}
     return {file,pages};
   }catch{return {file,pages:[]}}
 }
