@@ -110,6 +110,11 @@ async function copyAccess(btn,value,label){
 function view(h,fresh=false){
   clearTimeout(pollTimer);
   viewVersion++;
+  // Remember only an explicit return home for this browser entry, including a reload.
+  const nav=window.history;
+  if(!!nav.state?.housingHome!==(h===demo)){
+    nav.replaceState({...nav.state,housingHome:h===demo},'');
+  }
   if(home.report){
     picks[mode]={selected,expanded};
     views.set(home,{mode,scope,picks,period:by('period').value,range:by('range').value,sort:by('sort').value});
@@ -215,10 +220,21 @@ function drawMarket(){
     const working=h.pending||reading.has(h.id);
     const state=reading.has(h.id)?'正在读取报告':h.reportState||'暂未取得报告';
     const pct=state.match(/(\d+)%/);
+    let title=working?'正在获取房价数据':'暂无可比房源数据';
+    let note='房屋价值分析报告 · '+state;
+    if(!working&&state==='额度不足'){
+      title='报告额度不足';
+      if(h.valuation)note='已取得壳e估结果，可在下方查看。';
+      else if(h.evaState==='额度不足'){
+        title='查询额度不足';
+        note='本次未取得估值和报告，查询记录已保留。';
+      }
+    }
     by('waiting').innerHTML=`<div class="state-icon ${working?'busy':''}">${icon('report')}</div>
-      <h3>${working?'正在获取房价数据':'暂无可比房源数据'}</h3>
-      <p>房屋价值分析报告 · ${esc(state)}</p>
-      ${working?`<progress aria-label="报告进度" max="100" ${pct?'value="'+pct[1]+'"':''}></progress>`:action('report','查看报告状态','plain')}`;
+      <h3>${title}</h3><p>${esc(note)}</p>
+      ${working?`<progress aria-label="报告进度" max="100" ${pct?'value="'+pct[1]+'"':''}></progress>`:
+        `<div class="return-actions"><button class="secondary" data-action="home">${icon('home')}返回首页</button>
+          ${action('report','查看报告状态','plain')}</div>`}`;
     return;
   }
   by('waiting').replaceChildren();
@@ -576,9 +592,20 @@ async function sync(){
   }
   // A phone may already be typing while the history request is in flight.
   // Only refresh the underlying prices. Keep the active form and its values.
-  if(version!==viewVersion||home.id||home.official||dialog.dataset.page==='records'&&dialog.open)return;
-  if(homes.length){home=homes[0];draw();await refresh(home,true)}
-  else if(!dialog.open&&!openedDirectly)query();
+  const canResume=()=>version===viewVersion&&!window.history.state?.housingHome&&home===demo&&
+    !(dialog.dataset.page==='records'&&dialog.open);
+  if(!canResume())return;
+  const latest=homes[0];
+  if(!latest){
+    if(!dialog.open&&!openedDirectly)query();
+    return;
+  }
+  // Never reopen a failed result or silently substitute an older property.
+  // If the PDF isn't cached, verify it can supply a report before leaving home.
+  if(latest.ready&&!latest.report)await loadReport(latest);
+  if(!canResume()||(!latest.report&&!latest.pending))return;
+  home=latest;
+  await refresh(home,true);
 }
 function abandon(){
   clearTimeout(pollTimer);
@@ -620,6 +647,12 @@ document.addEventListener('click',async e=>{
   try{
     if(['confirmCases','share','revokeNow','reconnect','refresh','loadPdf','newGuest'].includes(act))btn.disabled=true;
     switch(act){
+      case 'home':{
+        const pending=home.pending;
+        view(demo,true);
+        if(pending)notice('可在查询记录中查看进度');
+        break;
+      }
       case 'close':close();break;
       case 'back':back();break;
       case 'example':drill(()=>example());break;
@@ -704,10 +737,11 @@ window.addEventListener('hashchange',()=>{
   if(new URLSearchParams(location.hash.slice(1)).has('access'))location.reload();
 });
 draw();
-const openedDirectly=location.pathname.endsWith('/query.html')||location.hash.startsWith('#access=');
+const openedDirectly=location.hash.startsWith('#access=')||
+  (location.pathname.endsWith('/query.html')&&!window.history.state?.housingHome);
 if(openedDirectly)query();
 init().then(()=>authorized()&&sync()).catch(e=>{
   draw();
-  if(authorized()&&!openedDirectly&&!dialog.open&&!e.message.includes('链接已失效'))query();
+  if(authorized()&&!openedDirectly&&!window.history.state?.housingHome&&!dialog.open&&!e.message.includes('链接已失效'))query();
   errors(e);
 });

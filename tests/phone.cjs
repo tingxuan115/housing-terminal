@@ -113,6 +113,18 @@ async function verify(browser,height){
   await el('#query button[type=submit]').tap();
   assert.equal(await el('[aria-invalid=true]').getAttribute('name'),'floor');
   assert.equal(await el('[name=floor]').isVisible(),true);
+  await tap('close');
+  await el('h1 [data-action=home]').tap();
+  assert.equal(await el('#name').textContent(),'书香名邸');
+  assert.equal(await el('#sort').inputValue(),'recent');
+  assert.equal(await el('#range').inputValue(),'near');
+  assert.equal(await el('[data-action=scope][data-id="0"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await el('[data-action=deals]').getAttribute('aria-pressed'),'true');
+  assert.equal(await el('#rows [aria-current=true]').count(),0);
+  await page.reload();
+  await el('#soldPrice:not(:empty)').waitFor();
+  assert.equal(await el('#sheet').isVisible(),false);
+  assert.match(await el('#source').innerText(),/示例数据/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
   await page.close();
