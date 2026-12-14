@@ -1,5 +1,5 @@
 import {comparables,median,normalizeHome,parseReport,parseValuation} from './domain.js';
-import {init,rpc,pair,disconnect,isOwner,authorized,readPdf} from './connection.js';
+import {init,rpc,disconnect,isOwner,authorized,readPdf} from './connection.js';
 import {unpackCases} from './cases.js';
 import {sample} from './sample.js';
 const $=s=>document.querySelector(s), by=id=>document.getElementById(id);
@@ -207,11 +207,15 @@ document.addEventListener('click',async e=>{
         const {code}=await rpc('newGuest');
         await copyAccess(btn,'https://tingxuan115.github.io/housing-terminal/#access='+code,'分享链接');break;
       }
-      case 'revoke':open('停用分享链接','<p class="intro">使用这条分享链接的设备将停止访问。</p>'+action('revokeNow','确认停用')+action('close','取消','plain'));break;
+      case 'revoke':open('停用分享链接','<p class="intro">所有使用这条链接的设备将停止访问，共享查询记录将清除。</p>'+action('revokeNow','确认停用')+action('close','取消','plain'));break;
       case 'revokeNow':await rpc('revoke');selected=null;close();notice('已停用分享授权');break;
     }
   }catch(e){errors(e)}finally{btn.disabled=false}
 });
 for(const id of ['range','period'])by(id).onchange=()=>{expanded=false;draw()};
 draw();
-init().then(()=>authorized()&&sync()).catch(e=>{draw();errors(e)});
+init().then(()=>authorized()&&sync()).catch(e=>{
+  draw();
+  if(authorized()&&!e.message.includes('链接已失效'))query();
+  errors(e);
+});
