@@ -11,11 +11,11 @@ const shortName=(address,city)=>{
 
 // Only use the authenticated history. Names from samples and failed searches
 // must never turn into real results, nor may a substring trigger a lookup.
-export function matchesFor(homes,city,query){
+export function matchesFor(homes,city,query,includeValuations=false){
   const q=shortName(query,city);
   const rows=[];
   for(const h of homes){
-    if(h.example||cityKey(h.city)!==cityKey(city)||!(h.report||h.community&&(h.ready||h.pending)))continue;
+    if(h.example||cityKey(h.city)!==cityKey(city)||!(h.report||h.ready||h.community&&h.pending||includeValuations&&h.valuation))continue;
     const name=key(h.name),district=areaKey(h.district);
     const aliases=[name];
     if(district)aliases.push(key(h.district)+name,/[区县]$/.test(h.district)?district+name:district+'区'+name);

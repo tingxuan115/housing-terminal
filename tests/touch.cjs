@@ -21,8 +21,6 @@ async function run(browser,engine){
   const tap=act=>el('[data-action="'+act+'"]:visible').first().tap();
   const closed=()=>el('#sheet').waitFor({state:'hidden'});
   const frame=()=>el('#sheet').getAttribute('data-page');
-  const current=()=>el('#query').getAttribute('data-mode');
-  const go=async mode=>el('#lookupMode [data-mode="'+mode+'"]').tap();
   const outside=(x=185,y=70)=>page.touchscreen.tap(x,y);
   // Inject precise endpoints and cancellation cases that a perfect tap
   // cannot reproduce. The browser still does hit testing and layout.
@@ -46,16 +44,16 @@ async function run(browser,engine){
   // Default link, keyboard focused and compatibility click deliberately lost.
   await el('[name=address]').fill('中庚城');
   await el('#shade').evaluate(s=>s.addEventListener('click',e=>e.stopImmediatePropagation(),true));
-  await outside(205,234);await closed();
-  await tap('community');assert.equal(await el('[name=address]').inputValue(),'中庚城');
-  await el('.erase').tap();
+  await outside(205,32);await closed();
+  await tap('new');assert.equal(await el('[name=address]').inputValue(),'中庚城');
+  await el('#query [aria-label^=清空楼盘]').tap();
   assert.equal(await el('[name=address]').inputValue(),'');
   assert.equal(await page.evaluate(()=>document.activeElement.name),'address');
   await el('[name=address]').fill('中庚城');
   await gesture('#shade',[[3,4]],{click:true});await closed();
   await page.reload();await el('#soldPrice:not(:empty)').waitFor();await closed();
   console.log(engine,'PASS backdrop tap, lost click, jitter, clear, draft, reload');
-  await tap('community');
+  await tap('new');
   await gesture('#shade',[[0,36],[0,2]],{click:true});
   await gesture('#shade',[[1,1]],{cancel:true,click:true});
   await gesture('#shade',[[0,1]],{multi:true,click:true});
@@ -64,13 +62,13 @@ async function run(browser,engine){
   await page.mouse.move(8,panel.y+90);await page.mouse.down();
   await page.mouse.move(12,30,{steps:4});await page.mouse.up();
   await page.touchscreen.tap(6,panel.y+100);
-  await el('#reportCost').tap();
-  assert.equal(await current(),'community');
-  await go('property');await el('[name=area]').fill('91.5');
+  await el('.product:has([name=report])').tap();
+  assert.ok(await el('[name=report]').isChecked());
+  await el('[name=area]').fill('91.5');
   await el('[name=area]').press('Enter');
   assert.equal(await page.evaluate(()=>document.activeElement.name),'address');
   await el('summary').tap();await el('[name=room]').fill('502');
-  await go('community');await go('property');
+  await el('[name=valuation]').tap();await el('[name=valuation]').tap();
   assert.ok(await el('[name=room]').isVisible());
   await tap('example');await el('[data-kind=valuation]').first().tap();await tap('preview');
   await gesture('#shade',[[3,0]],{click:true});
@@ -78,10 +76,10 @@ async function run(browser,engine){
   await outside(32,44);
   assert.equal(await frame(),'query');assert.equal(await el('[name=room]').inputValue(),'502');
   await gesture('.modal-header',[[0,14],[0,18]]);
-  assert.equal(await current(),'property');
+  assert.equal(await frame(),'query');
   await gesture('.modal-header',[[1,15],[3,104]]);
   await closed();
-  console.log(engine,'PASS no drag-through, cancellation, multitouch, nested back, tabs, keyboard and swipe');
+  console.log(engine,'PASS no drag-through, cancellation, multitouch, nested back, checkboxes, keyboard and swipe');
   const track='.track.asks svg';
   assert.equal(await gesture(track,[[0,22],[50,25]],{click:true}),false);
   assert.equal(await gesture(track,[[28,1],[70,1]],{click:true}),true);
@@ -104,7 +102,7 @@ async function run(browser,engine){
   assert.equal(await el('#rows [aria-current=true]').count(),1);
   await tap('history');await el('#content [data-action=new]').tap();await tap('close');await closed();
   await page.emulateMedia({reducedMotion:'reduce'});
-  await tap('community');await outside(388,155);await closed();
+  await tap('new');await outside(388,26);await closed();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
   console.log(engine,'PASS plot, direction lock, detail paging, close all, reduced motion');

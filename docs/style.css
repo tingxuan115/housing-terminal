@@ -176,11 +176,12 @@ progress {width:60%;accent-color:var(--blue);height:6px;margin:20px auto 5px}
 .symbol {width:31px;height:31px;border-radius:10px}
 .service b {margin-left:auto;text-align:right;font-size:13px;font-weight:500;color:var(--blue);max-width:44%}
 .service #value {color:var(--ink);font-weight:650;font-size:16px}
+.service #value.link {color:var(--blue);font-size:13px;font-weight:500}
 #level:not(:empty) {background:var(--field);border:1px solid var(--line);font-size:11px;padding:1px 5px;border-radius:5px}
 #level:empty {display:none}
 #attribution {font-size:12px;color:var(--muted);padding:15px 0;text-align:center}
 .dock {position:fixed;inset:auto 0 0;padding:12px var(--gutter) calc(12px + env(safe-area-inset-bottom));z-index:2;background:var(--surface);box-shadow:0 -3px 24px #172f540c;border-top:1px solid var(--line)}
-.actions {display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:650px;margin:auto}
+.actions {display:grid;grid-template-columns:1fr;max-width:650px;margin:auto}
 .primary,.secondary,.plain {justify-content:center;min-height:48px;gap:7px;text-align:center;border-radius:12px;font-weight:600;width:100%;padding:0 9px}
 .primary {background:linear-gradient(112deg,#2076fa,#0e55df);box-shadow:0 4px 10px #105fea2b,inset 0 1px #ffffff20;color:#fff}
 .secondary {background:var(--wash);color:var(--blue)}
@@ -414,7 +415,6 @@ progress:indeterminate {display:none}
   .workspace {grid-column:1/-1}
   #attribution {text-align:left;font-size:13px;padding:0 4px}
   .actions {width:440px}
-  .actions .secondary {font-size:15px;background:var(--surface);box-shadow:var(--shadow)}
   .empty {padding:54px 0}
   #waiting {padding:35px 0}
 }
@@ -571,6 +571,9 @@ dialog[data-page=records]:has(.record-tools .control:not([hidden])) #panel {
 .record-tools input {font-size:16px}
 .record-tools .control:not([hidden])~button {flex-shrink:0;width:auto;font-size:14px;padding:0 10px;min-height:46px}
 .record-tools .control input::placeholder {font-size:13px}
+.history-scope {margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.5}
+#records .line {width:100%;margin-inline:0}
+#records .line>span:first-child {overflow-wrap:anywhere}
 #records .line {scroll-margin-bottom:6px}
 #records .line strong {font-size:15px}
 #records .line b {font-size:18px}
@@ -605,24 +608,50 @@ dialog[data-page=records]:has(.record-tools .control:not([hidden])) #panel {
   .quote.asks {background:#143936}
 }
 
-/* Keep both query paths within one tap when a direct link opens a sheet. */
-dialog[data-page=query] #heading {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
-#lookupMode {display:flex;position:relative;gap:var(--tab-gap);align-items:center;flex:1;--tab-gap:16px;--tab-size:66px}
-#lookupMode button {position:relative;display:flex;align-items:center;margin:0;width:auto;min-height:48px;
-  width:var(--tab-size);justify-content:center;border-radius:7px;font-size:20px;font-weight:550;white-space:nowrap;color:#d3e6ff}
-#lookupMode button[aria-pressed=true] {color:white;font-size:22px;font-weight:700}
-#lookupMode::after {content:"";position:absolute;bottom:1px;left:calc((var(--tab-size) - 24px)/2);width:24px;pointer-events:none;
-  height:3px;border-radius:4px;background:#fff;transition:transform .21s cubic-bezier(.17,.75,.24,1)}
-#lookupMode:has(button:last-child[aria-pressed=true])::after {transform:translateX(calc(var(--tab-size) + var(--tab-gap)))}
-.building-fields {grid-template-columns:minmax(90px,31%) 1fr;margin:12px 0 18px;gap:10px}
-.building-fields .full {grid-column:auto}
-.building-fields .control {padding-inline:10px;gap:5px}
-.building-fields input::placeholder {font-size:14px}
-.building-cost {padding-block:11px 13px}
-.building-cost .charge {font-size:14px;font-weight:600}
-.building-cost small {font-weight:450}
-.building-cost p {margin-top:4px;color:var(--muted);font-size:12px;line-height:1.6}
-#recentBuildings {margin-bottom:14px}
+/* The whole product row is a touch target. */
+#query .products {display:grid;gap:8px;margin:0;min-width:0}
+.products legend {color:var(--body);font-size:14px;font-weight:600;padding:0;margin-bottom:8px}
+.products legend small {font-weight:400;margin-left:8px}
+.product {display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 12px;border:1px solid var(--line);background:var(--surface);border-radius:12px;cursor:pointer;font-weight:550;font-size:15px}
+.product:has(input:checked) {color:var(--blue);border-color:var(--blue);background:var(--wash)}
+.product input {width:19px;height:19px;flex:none;margin:0;accent-color:var(--blue);cursor:pointer}
+.product small {margin-left:auto;font-weight:400;white-space:nowrap}
+.product:has(input:checked) small {color:var(--blue)}
+#queryNote {font-size:13px;line-height:1.55;color:var(--muted);margin:9px 0 0}
+#queryNote.warn {color:var(--danger)}
+#query .field label small {font-weight:400;margin-left:5px}
+#query .primary {margin-bottom:4px}
+#recentBuildings {margin:15px 0 0}
+.estimate-result {padding:6px 0}
+.estimate-result .big {margin:7px 0 4px;font-size:34px}
+.estimate-result .big em {font-size:16px}
+.estimate-result .price-kind {display:flex;align-items:center;gap:6px;justify-content:center;color:var(--muted);font-size:14px}
+.estimate-result .price-kind .icon {color:var(--blue)}
+@media(min-width:960px){
+  .services:has([data-action=months]:not([hidden])):has([data-action=valuation]:not([hidden])) {grid-template-columns:repeat(3,1fr)}
+  .services:has([data-action=months]:not([hidden])):has([data-action=cases]:not([hidden])) {grid-template-columns:repeat(2,1fr)}
+  .services:has([data-action=months]:not([hidden])):has([data-action=cases]:not([hidden])) [data-action=report] {border-left:0;padding-left:0}
+}
+@media(max-height:760px) {
+  dialog[data-page=query] .modal-header {min-height:60px}
+  #query .kinds {margin:6px 0 12px}
+  #query .inputs {row-gap:9px}
+  #query summary {min-height:45px}
+  #query .product {min-height:44px}
+}
+@media(max-height:640px) {
+  dialog[data-page=query] .modal-header {min-height:52px}
+  dialog[data-page=query] #content {padding-top:3px}
+  #query .kinds {margin:4px 0 8px}
+  #query .inputs {row-gap:5px}
+  #query .control {margin-top:2px;min-height:44px}
+  #query .control input {height:42px}
+  #query summary {min-height:42px}
+  #query .products {gap:5px}
+  #query .products legend {margin-bottom:4px}
+  #queryNote {font-size:12px;margin-top:5px}
+  #query .primary {margin-top:7px;min-height:45px}
+}
 .recent-title,#recentBuildings button {display:flex;align-items:center;gap:8px}
 .recent-title {justify-content:space-between;color:var(--body);font-size:13px;margin-bottom:3px}
 #recentBuildings button {width:100%;font-size:14px;min-height:42px}
@@ -631,9 +660,6 @@ dialog[data-page=query] #heading {position:absolute;width:1px;height:1px;clip-pa
 #recentBuildings time {margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
 #recentBuildings .icon {width:15px;height:15px;color:var(--muted)}
 @media(max-width:365px){
-  #lookupMode {--tab-size:54px;--tab-gap:10px}
-  #lookupMode button {font-size:16px}
-  #lookupMode button[aria-pressed=true] {font-size:18px}
-  .building-fields {grid-template-columns:1fr}
+  .product {padding-inline:9px;font-size:14px;gap:7px}
   .record-tools {gap:6px}
 }

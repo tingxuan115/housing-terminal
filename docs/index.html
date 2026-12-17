@@ -8,7 +8,7 @@
   <meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'self' https:; worker-src 'self'; img-src 'self' data:">
   <title>住宅价格查询</title>
-  <link rel="stylesheet" href="layout-J4SY33JW.css">
+  <link rel="stylesheet" href="layout-5V4UUAB3.css">
   <link rel="icon" href="icon.svg">
   <link rel="apple-touch-icon" href="icon.svg">
 </head>
@@ -107,16 +107,15 @@
         <div id="bounds"></div>
       </section>
       <section class="panel services" aria-label="房屋分析">
-        <button data-action="months" class="service" hidden><span class="symbol"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg></span><span>楼盘月度成交</span><b id="monthHint"></b></button>
         <button data-action="valuation" class="service"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="#i-price"/></svg></span><span id="valueLabel">壳e估</span><small id="level"></small><b id="value"></b></button>
         <button data-action="report" class="service"><span class="symbol"><svg class="icon" aria-hidden="true"><use href="#i-report"/></svg></span><span id="reportLabel">房屋价值分析报告</span><b id="report"></b></button>
+        <button data-action="months" class="service" hidden><span class="symbol"><svg class="icon" aria-hidden="true"><use href="#i-trend"/></svg></span><span>楼盘月度成交</span><b id="monthHint"></b></button>
         <button data-action="cases" class="service" hidden><span class="symbol"><svg class="icon" aria-hidden="true"><use href="#i-case"/></svg></span><span>成交案例库</span><b id="caseAction"></b></button>
       </section>
     </div>
     <div id="attribution"></div>
-    <div class="dock"><div class="actions" role="group" aria-label="查询方式">
-      <button data-action="community" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-community"/></svg>查楼盘</button>
-      <button data-action="new" class="secondary"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>查房产</button>
+    <div class="dock"><div class="actions">
+      <button data-action="new" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>新查询</button>
     </div></div>
   </main>
   <dialog id="sheet" aria-labelledby="heading">
@@ -125,11 +124,7 @@
     <div class="row modal-header">
       <button data-action="back" aria-label="返回上一步" hidden><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <h2 id="heading" tabindex="-1"></h2>
-      <div id="lookupMode" role="group" aria-label="切换查询方式" hidden>
-        <button data-action="switchQuery" data-mode="community">查楼盘</button>
-        <button data-action="switchQuery" data-mode="property">查房产</button>
-      </div>
-      <button type="button" data-action="example" hidden>填入示例</button>
+      <button type="button" data-action="example" hidden>查看示例</button>
       <button data-action="close" autofocus aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="content"></div>
@@ -137,6 +132,6 @@
     </div>
   </dialog>
   <output id="status" role="status" hidden></output>
-  <script type="module" src="terminal-HENR5EVE.js"></script>
+  <script type="module" src="terminal-MEO26O2O.js"></script>
 </body>
 </html>

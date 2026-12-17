@@ -39,6 +39,27 @@ export function normalizeHome(raw){
 }
 // The reference area belongs to the report request, not to a real property.
 export const communityArea=100;
+const details=['rooms','building','unit','floor','totalFloor','room','halls','toilets'];
+export function needsArea(raw,products){
+  return products.valuation||raw.kind==='法拍房报告评估'||details.some(k=>String(raw[k]??'').trim());
+}
+// A missing area is only meaningful for a name-only second-hand report.
+// Never insert a reference area into a valuation or a specific property.
+export function normalizeLookup(raw,products){
+  if(typeof products?.valuation!=='boolean'||typeof products?.report!=='boolean'||
+    (!products.valuation&&!products.report))throw Error('请至少勾选一个查询项目');
+  if(!['二手房报告评估','法拍房报告评估'].includes(raw?.kind??'二手房报告评估'))throw Error('请选择报告类型');
+  if(!String(raw?.area??'').trim()&&!needsArea(raw??{},products))return normalizeCommunity(raw);
+  return normalizeHome({kind:'二手房报告评估',...raw});
+}
+// Only identical effective inputs may reuse a billable result. A reference
+// report and a bare 100 m² second-hand request produce the same inputs.
+export function sameLookup(a,b){
+  if(a.city!==b.city||a.address!==b.address)return false;
+  const kind=h=>h.community?'二手房报告评估':h.kind;
+  const area=h=>h.community?communityArea:Number(h.area);
+  return kind(a)===kind(b)&&area(a)===area(b)&&details.every(k=>String(a[k]??'')===String(b[k]??''));
+}
 export function normalizeCommunity(raw){
   if(!String(raw?.address??'').trim())invalid('address','请填写楼盘名称');
   const {city,address}=normalizeHome({city:raw?.city,address:raw?.address,

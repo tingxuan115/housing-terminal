@@ -1,7 +1,9 @@
 import {to64,from64} from '../src/pdf.js';
 const enc=new TextEncoder();
-let key, endpoint='', id='';
+let key, endpoint='', id='',device;
 const local=location.hostname==='127.0.0.1'||location.hostname==='localhost';
+export const localOwner=()=>local&&isOwner();
+export let temporaryDevice=false;
 // The original site and the direct mobile entry point share one local session.
 const storagePath=location.pathname.replace(/\/(?:query|index)\.html$/, '/');
 function storage(action,value){
@@ -11,10 +13,26 @@ function storage(action,value){
     req.onerror=()=>reject(Error('浏览器未开放本地存储'));
     req.onsuccess=()=>{
       const db=req.result,tx=db.transaction('keys','readwrite'),s=tx.objectStore('keys');
-      const q=action==='save'?s.put(value,storagePath):action==='clear'?s.delete(storagePath):s.get(storagePath);
-      tx.oncomplete=()=>{db.close();resolve(q.result)};
+      // Read and create the browser secret in one transaction. A second tab
+      // opening the same share link must not create a different identity.
+      const slot=action==='device'?storagePath+'#device':storagePath;
+      const q=action==='save'?s.put(value,slot):action==='clear'?s.delete(slot):s.get(slot);
+      let created;
+      if(action==='device')q.onsuccess=()=>{
+        if(!/^[\w-]{43}$/.test(q.result)){
+          created=to64(crypto.getRandomValues(new Uint8Array(32)));
+          s.put(created,slot);
+        }
+      };
+      tx.oncomplete=()=>{db.close();resolve(created??q.result)};
       tx.onabort=()=>{db.close();reject(Error('保存授权失败'))};
     };
+  });
+}
+function browserSecret(){
+  return device??=storage('device').catch(()=>{
+    temporaryDevice=true;
+    return to64(crypto.getRandomValues(new Uint8Array(32)));
   });
 }
 export const authorized=()=>!!key;
@@ -53,11 +71,12 @@ async function route(){
 // Each request has a fresh AES key. The separate response IV cannot decrypt as a request.
 export async function rpc(action,params={}){
   if(!key)throw Error('请从专属链接或分享链接打开');
+  const device=await browserSecret();
   const stamp=Date.now(),nonce=crypto.getRandomValues(new Uint8Array(24));
   const info=enc.encode('housing/v1/'+id+'/'+stamp);
   const cipher=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:nonce,info},key,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   const iv=new Uint8Array(12);
-  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},cipher,enc.encode(JSON.stringify({action,...params})));
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},cipher,enc.encode(JSON.stringify({action,...params,device})));
   if(!endpoint)endpoint=await route();
   let reply;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),50000);
@@ -67,7 +86,7 @@ export async function rpc(action,params={}){
   }catch{
     endpoint='';
     if(reply?.status===403)throw Error('链接已失效');
-    throw Object.assign(Error('电脑服务未连接，请稍后查看查询记录'),{transport:true});
+    throw Object.assign(Error('查询服务未连接，请稍后查看查询记录'),{transport:true});
   }finally{if(!reply?.ok)clearTimeout(timer)}
   iv[11]=1;
   let obj;
@@ -77,6 +96,7 @@ export async function rpc(action,params={}){
   }catch{throw Object.assign(Error('结果未完整接收，请查看查询记录'),{transport:true})}
   finally{clearTimeout(timer)}
   if(obj.error)throw Error(obj.error);
+  if(action==='status'&&obj.deviceScopes!==1)throw Error('查询服务正在更新，请稍后刷新');
   return obj;
 }
 
@@ -99,14 +119,14 @@ function summaries(action){
   });
 }
 async function summaryKey(recordId){
-  return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode(recordId),info:enc.encode('housing/summary/v1/'+id)},key,
+  return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode(recordId),info:enc.encode('housing/summary/v2/'+id+'/'+await browserSecret())},key,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
 export async function saveSummary(recordId,info){
   try{
     const iv=crypto.getRandomValues(new Uint8Array(12));
     const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await summaryKey(recordId),enc.encode(JSON.stringify(info)));
-    await summaries(store=>store.put({data,iv,until:Date.now()+30*86400000},recordId));
+    await summaries(store=>store.put({version:2,data,iv,until:Date.now()+30*86400000},recordId));
   }catch{/* Private browsing and full storage must not block a query. */}
 }
 export async function restoreSummaries(records){
@@ -117,7 +137,7 @@ export async function restoreSummaries(records){
       entries.onsuccess=()=>{
         const c=entries.result;
         if(!c)return;
-        if(c.value.until<=Date.now())c.delete();
+        if(c.value.version!==2||c.value.until<=Date.now())c.delete();
         c.continue();
       };
       return store.getAllKeys();
