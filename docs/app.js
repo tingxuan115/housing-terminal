@@ -665,16 +665,19 @@ function renderRecords(){
   }).join('')||`<div class="empty">${icon(q?'search':'history')}${empty}${q?action('clearSearch','清空搜索','plain'):''}</div>`;
 }
 function reportControls(h){
-  const url=h.file||h.pdfLink;
-  const view=url?`<a class="primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${h.official?'查看官方示例 PDF':'查看 PDF 原文'}</a>`:'';
-  if(h.file)return view+`<a class="secondary" href="${esc(h.file)}" download="房屋价值分析报告-${esc(h.date)}.pdf">保存 PDF</a>`;
-  if(!h.ready)return view;
-  const busy=reading.has(h.id);
-  const label=h.partial?.offset?'继续通过 Mac 读取':url?'通过 Mac 读取（备用）':'读取 PDF 原文';
-  const button=busy?`<button class="secondary" type="button" disabled aria-busy="true" data-action="loadPdf">${esc(h.readStatus)}</button>`:
-    action('loadPdf',label,'secondary');
-  const hint=busy?'':h.readError||(url?'原文从贝壳打开。若加载缓慢，可改用 Mac 读取。':'');
-  return view+(hint?`<p class="intro">${esc(hint)}</p>`:'')+button;
+  const external='target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"';
+  if(h.official)return `<a class="primary" href="${esc(h.pdfLink)}" ${external}>查看官方示例 PDF</a>`;
+  if(h.file)return `<a class="primary" href="${esc(h.file)}" ${external}>查看 PDF 原文</a>`+
+    `<a class="secondary" href="${esc(h.file)}" download="房屋价值分析报告-${esc(h.date)}.pdf">下载 PDF</a>`;
+  if(!h.ready)return '';
+  const busy=reading.has(h.id),resume=!!h.partial?.offset;
+  const label=resume?'继续读取 PDF · '+h.readPct+'%':'从 Mac 读取 PDF';
+  const button=busy?`<button class="primary" type="button" disabled aria-busy="true" data-action="loadPdf">${esc(h.readStatus)}</button>`:
+    action('loadPdf',label);
+  const meter=busy||resume?`<progress class="pdf-progress" aria-label="PDF 读取进度" max="100" value="${h.readPct??0}" ${h.readPct==null?'hidden':''}></progress>`:'';
+  const hint=!busy&&h.readError?`<p class="intro">${esc(h.readError)}</p>`:'';
+  const download=h.pdfLink?`<a class="secondary" href="${esc(h.pdfLink)}" ${external}>下载 PDF</a>`:'';
+  return button+meter+hint+download;
 }
 function showReport(){
   const h=home;
@@ -735,12 +738,16 @@ async function loadReport(h,original=false){
   if(!h.ready||h.file||(!original&&h.pdfLink)||reading.has(h.id))return;
   reading.add(h.id);
   h.readError='';
-  h.readStatus=original?'正在读取原文':h.report?'正在获取原文链接':'正在读取行情';
+  h.readStatus=original?'正在从 Mac 读取':'正在读取行情';
   const visible=()=>home===h&&showing()&&dialog.dataset.page==='report';
   const progress=pct=>{
+    h.readPct=pct;
     h.readStatus=pct===100?'正在校验原文':'Mac 读取中 · '+pct+'%';
-    const button=visible()&&content.querySelector('[data-action="loadPdf"]');
+    if(!visible())return;
+    const button=content.querySelector('[data-action="loadPdf"]');
     if(button)button.textContent=h.readStatus;
+    const meter=content.querySelector('.pdf-progress');
+    if(meter){meter.hidden=false;meter.value=pct}
   };
   if(home===h&&!h.report)drawMarket();
   if(visible())showReport();
@@ -748,7 +755,7 @@ async function loadReport(h,original=false){
     let bytes;
     if(!original){
       try{
-        const info=await reportInfo(rpc,h.id,!!h.report);
+        const info=await reportInfo(rpc,h.id,false);
         if(info.link)h.pdfLink=info.link;
         if(info.summary){applySummary(h,info.summary);return}
         if(h.report)return;
@@ -761,9 +768,11 @@ async function loadReport(h,original=false){
         bytes=legacy.pdf;
       }
     }
-    // Manual fallback, or a report the Mac could not parse. Skip PDF.js
-    // entirely when the summary has already been authenticated and restored.
-    if(!bytes)bytes=await readParts(rpc,h.id,h.partial??={},progress);
+    // The primary reader always uses the Mac, including after an interruption.
+    if(!bytes){
+      progress(h.partial?.offset?h.readPct:0);
+      bytes=await readParts(rpc,h.id,h.partial??={},progress);
+    }
     const {pages,file}=await readPdf(bytes,!h.report);
     if(!homes.includes(h)){URL.revokeObjectURL(file);return}
     h.file=file;
@@ -777,6 +786,7 @@ async function loadReport(h,original=false){
       e.message==='链接已失效'?e.message:'暂时未能读取，可重试已有报告，无需重新查询。';
   }finally{
     reading.delete(h.id);
+    if(!h.partial?.offset)delete h.readPct;
     if(home===h)draw();
     if(visible())showReport();
     renderMatches();
@@ -959,10 +969,20 @@ document.addEventListener('click',async e=>{
         draw();if(h===home&&showing()&&content.contains(btn))showCases();break;
       }
       case 'demo':view(demo);break;
-      case 'report':
+      case 'report':{
+        const h=home;
         showReport();
-        if(home.report&&home.ready&&!home.file&&!home.pdfLink)await loadReport(home);
+        // A cached summary has no signed URL. Fetch the optional download
+        // link separately so it never blocks the Mac reader.
+        if(h.report&&h.ready&&!h.file&&!h.pdfLink&&!reading.has(h.id)){
+          const info=await reportInfo(rpc,h.id,true).catch(()=>null);
+          if(info?.link&&!h.file){
+            h.pdfLink=info.link;
+            if(home===h&&showing()&&dialog.dataset.page==='report')showReport();
+          }
+        }
         break;
+      }
       case 'valuation':home.official?showReport():showValuation();break;
       case 'retryForm':
         if(home.community){
@@ -988,7 +1008,7 @@ document.addEventListener('click',async e=>{
       }
       case 'refresh':await refresh(home);break;
       case 'loadPdf':{
-        await loadReport(home,!!(home.report||home.pdfLink||home.partial));
+        await loadReport(home,true);
         break;
       }
       case 'settings':settings();break;
