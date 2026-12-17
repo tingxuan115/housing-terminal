@@ -22,7 +22,7 @@ async function verify(browser,height){
   const rect=s=>el(s).boundingBox();
   await page.goto('https://housing.test/query.html');
   await el('#query').waitFor();
-  assert.deepEqual(await el('.dock button').allTextContents(),['新查询']);
+  assert.deepEqual(await el('.dock button:visible').allTextContents(),['新查询']);
   await page.setViewportSize({width:402,height:height+80});
   await page.waitForFunction(()=>document.querySelector('#sheet').clientHeight===innerHeight);
   await page.setViewportSize({width:320,height:568});

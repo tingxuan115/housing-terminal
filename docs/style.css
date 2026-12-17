@@ -208,6 +208,8 @@ progress {width:60%;accent-color:var(--blue);height:6px;margin:20px auto 5px}
 .primary,.secondary,.plain {display:flex;align-items:center;justify-content:center;min-height:48px;gap:7px;text-align:center;border-radius:27px;font-weight:600;width:100%;padding:0 14px}
 .primary {background:var(--blue);color:var(--on-blue)}
 .secondary {background:var(--wash);color:var(--blue)}
+.actions {display:flex;gap:12px}
+.actions .secondary {width:38%;flex:none}
 .actions .primary {font-size:16px;min-height:50px}
 .actions .icon {width:20px;height:20px}
 #allSizes {font-size:13px;color:var(--muted)}
