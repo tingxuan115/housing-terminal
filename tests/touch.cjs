@@ -51,7 +51,7 @@ async function run(browser,engine){
   assert.equal(await page.evaluate(()=>document.activeElement.name),'address');
   await el('[name=address]').fill('中庚城');
   await gesture('#shade',[[3,4]],{click:true});await closed();
-  await page.reload();await el('#soldPrice:not(:empty)').waitFor();await closed();
+  await page.reload();await el('#quickDeal:not(:empty)').waitFor();await closed();
   console.log(engine,'PASS backdrop tap, lost click, jitter, clear, draft, reload');
   await tap('new');
   await gesture('#shade',[[0,36],[0,2]],{click:true});
@@ -81,6 +81,7 @@ async function run(browser,engine){
   await closed();
   console.log(engine,'PASS no drag-through, cancellation, multitouch, nested back, checkboxes, keyboard and swipe');
   const track='.track.asks svg';
+  await tap('market');
   assert.equal(await gesture(track,[[0,22],[50,25]],{click:true}),false);
   assert.equal(await gesture(track,[[28,1],[70,1]],{click:true}),true);
   assert.equal(await el('#quote').isVisible(),false);
@@ -102,6 +103,10 @@ async function run(browser,engine){
   assert.equal(await el('#rows [aria-current=true]').count(),1);
   await tap('history');await el('#content [data-action=new]').tap();await tap('close');await closed();
   await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goBack();await el('.summary').waitFor();
+  await el('[data-action=market][data-mode=asks]').tap();
+  assert.equal(await el('[data-action=asks]').getAttribute('aria-pressed'),'true');
+  await tap('summary');await el('.summary').waitFor();
   await tap('new');await outside(388,26);await closed();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
