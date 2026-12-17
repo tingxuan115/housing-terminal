@@ -1,6 +1,7 @@
 import {comparables,median,normalizeHome,normalizeCommunity,communityArea,parseReport,parseValuation} from './domain.js';
 import {matchesFor,reusable,monthlySales,ambiguous} from '../src/community.js';
 import {init,rpc,disconnect,isOwner,authorized,readPdf,saveSummary,restoreSummaries} from './connection.js';
+import {reportInfo,readParts} from '../src/pdf.js';
 import {unpackCases} from './cases.js';
 import {sample} from './sample.js';
 import {reportExample,valuationExample} from '../src/examples.js';
@@ -663,6 +664,18 @@ function renderRecords(){
     </button>`;
   }).join('')||`<div class="empty">${icon(q?'search':'history')}${empty}${q?action('clearSearch','清空搜索','plain'):''}</div>`;
 }
+function reportControls(h){
+  const url=h.file||h.pdfLink;
+  const view=url?`<a class="primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${h.official?'查看官方示例 PDF':'查看 PDF 原文'}</a>`:'';
+  if(h.file)return view+`<a class="secondary" href="${esc(h.file)}" download="房屋价值分析报告-${esc(h.date)}.pdf">保存 PDF</a>`;
+  if(!h.ready)return view;
+  const busy=reading.has(h.id);
+  const label=h.partial?.offset?'继续通过 Mac 读取':url?'通过 Mac 读取（备用）':'读取 PDF 原文';
+  const button=busy?`<button class="secondary" type="button" disabled aria-busy="true" data-action="loadPdf">${esc(h.readStatus)}</button>`:
+    action('loadPdf',label,'secondary');
+  const hint=busy?'':h.readError||(url?'原文从贝壳打开。若加载缓慢，可改用 Mac 读取。':'');
+  return view+(hint?`<p class="intro">${esc(hint)}</p>`:'')+button;
+}
 function showReport(){
   const h=home;
   open(overview?'行情来源报告':'房屋价值分析报告',`<h3>${esc(h.name)}${overview?'':' · '+money(h.area)+' ㎡'}</h3>`+
@@ -673,9 +686,7 @@ function showReport(){
         [['房屋总价值',h.price?money(h.price)+' 万元':null],['单位面积价值',h.unit?money(h.unit)+' 元/㎡':null]]),
       [overview?'同楼盘成交样本':'同小区成交样本',h.report?(h.deals.length?h.deals.length+' 套':'—'):null],['报告日挂牌样本',h.report?(h.asks.length?h.asks.length+' 套':'—'):null],['报告状态',h.report?'已生成':h.reportState],['返回码',h.reportCode],['服务追踪号',h.reportTrace],['来源',h.official?'贝壳开放平台 · 官方示例':h.example?'示例数据':'贝壳开放平台']])+
     (h.issues?.length?`<p class="intro">${esc(h.issues.join('，'))}</p>`:'')+
-    (h.file?`<a class="primary" href="${esc(h.file)}" target="_blank" rel="noopener">查看 PDF 原文</a>`:'')+
-    (h.pdfLink?`<a class="primary" href="${esc(h.pdfLink)}" target="_blank" rel="noopener noreferrer">${h.official?'查看官方示例 PDF':'查看贝壳报告'}</a>`:'')+
-    (h.ready&&!h.file&&!h.pdfLink?action('loadPdf','读取 PDF 原文','secondary'):'')+
+    reportControls(h)+
     (h.canCheck?action('refresh','查看进度','secondary'):'')+
     (h.retryReport?action('retryForm','重新填写查询','secondary'):'')+
     action('close','返回行情','plain'),'report');
@@ -714,22 +725,62 @@ function updateRecord(data){
   return h;
 }
 const reading=new Set();
-async function loadReport(h){
-  if(!h.ready||h.file||h.pdfLink||reading.has(h.id))return;
+function applySummary(h,report){
+  if(!h.community&&Math.abs(report.area-h.input.area)>0.01)report.issues.push('报告面积与输入不同，请核对原文');
+  Object.assign(h,report,{report:true});
+  // Do not persist signed source URLs, partial bytes or Blob URLs.
+  void saveSummary(h.id,report);
+}
+async function loadReport(h,original=false){
+  if(!h.ready||h.file||(!original&&h.pdfLink)||reading.has(h.id))return;
   reading.add(h.id);
+  h.readError='';
+  h.readStatus=original?'正在读取原文':h.report?'正在获取原文链接':'正在读取行情';
+  const visible=()=>home===h&&showing()&&dialog.dataset.page==='report';
+  const progress=pct=>{
+    h.readStatus=pct===100?'正在校验原文':'Mac 读取中 · '+pct+'%';
+    const button=visible()&&content.querySelector('[data-action="loadPdf"]');
+    if(button)button.textContent=h.readStatus;
+  };
   if(home===h&&!h.report)drawMarket();
+  if(visible())showReport();
   try{
-    const data=await rpc('pdf',{id:h.id});
-    if(data.link){h.pdfLink=data.link;h.reportState='查看原文';return}
-    const {pages,file}=await readPdf(data.pdf);h.file=file;
-    try{
-      const report=parseReport(pages);
-      if(!h.community&&Math.abs(report.area-h.input.area)>0.01)report.issues.push('报告面积与输入不同，请核对原文');
-      Object.assign(h,report,{file,report:true});
-      void saveSummary(h.id,report);
-    }catch{h.reportState='查看原文';h.issues=['未能提取价格，请查看 PDF 原文']}
-  }catch{h.reportState='报告已生成，点此读取';h.issues=['报告下载中断，可重新读取原文']}
-  finally{reading.delete(h.id);if(home===h)draw();renderMatches()}
+    let bytes;
+    if(!original){
+      try{
+        const info=await reportInfo(rpc,h.id,!!h.report);
+        if(info.link)h.pdfLink=info.link;
+        if(info.summary){applySummary(h,info.summary);return}
+        if(h.report)return;
+        if(info.link&&info.summary===undefined){h.reportState='查看原文';return}
+      }catch(e){
+        if(e.message!=='未知操作')throw e;
+        // A cached page may still be talking to the previous gateway.
+        const legacy=await rpc('pdf',{id:h.id});
+        if(legacy.link){h.pdfLink=legacy.link;h.reportState='查看原文';return}
+        bytes=legacy.pdf;
+      }
+    }
+    // Manual fallback, or a report the Mac could not parse. Skip PDF.js
+    // entirely when the summary has already been authenticated and restored.
+    if(!bytes)bytes=await readParts(rpc,h.id,h.partial??={},progress);
+    const {pages,file}=await readPdf(bytes,!h.report);
+    if(!homes.includes(h)){URL.revokeObjectURL(file);return}
+    h.file=file;
+    if(!h.report){
+      try{applySummary(h,parseReport(pages))}
+      catch{h.reportState='查看原文';h.issues=['未能提取价格，请查看 PDF 原文']}
+    }
+  }catch(e){
+    if(!h.report)h.reportState='报告已生成，点此读取';
+    h.readError=h.partial?.offset?'传输中断，保留此页面可从中断处继续。':
+      e.message==='链接已失效'?e.message:'暂时未能读取，可重试已有报告，无需重新查询。';
+  }finally{
+    reading.delete(h.id);
+    if(home===h)draw();
+    if(visible())showReport();
+    renderMatches();
+  }
 }
 async function refresh(h,first=false){
   if(!h.id||h!==home)return;
@@ -908,7 +959,10 @@ document.addEventListener('click',async e=>{
         draw();if(h===home&&showing()&&content.contains(btn))showCases();break;
       }
       case 'demo':view(demo);break;
-      case 'report':showReport();break;
+      case 'report':
+        showReport();
+        if(home.report&&home.ready&&!home.file&&!home.pdfLink)await loadReport(home);
+        break;
       case 'valuation':home.official?showReport():showValuation();break;
       case 'retryForm':
         if(home.community){
@@ -934,8 +988,7 @@ document.addEventListener('click',async e=>{
       }
       case 'refresh':await refresh(home);break;
       case 'loadPdf':{
-        const h=home;await loadReport(h);
-        if(home===h&&showing()&&dialog.dataset.page==='report')showReport();
+        await loadReport(home,!!(home.report||home.pdfLink||home.partial));
         break;
       }
       case 'settings':settings();break;
